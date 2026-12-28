@@ -209,12 +209,17 @@ const syncFtsDatabase = (
   mainClient: Database.Database,
   ftsDb: Database.Database,
   chatId: string,
+  maxEventIdCutoff?: number,
 ): number => {
   createFtsSchema(ftsDb);
 
-  const maxRow = mainClient.prepare(
-    'SELECT COALESCE(MAX(id), 0) AS max_id FROM events WHERE chat_id = ?',
-  ).get(chatId) as { max_id: number };
+  const maxRow = (maxEventIdCutoff !== undefined
+    ? mainClient.prepare(
+        'SELECT COALESCE(MAX(id), 0) AS max_id FROM events WHERE chat_id = ? AND id <= ?',
+      ).get(chatId, maxEventIdCutoff)
+    : mainClient.prepare(
+        'SELECT COALESCE(MAX(id), 0) AS max_id FROM events WHERE chat_id = ?',
+      ).get(chatId)) as { max_id: number };
   const maxEventId = maxRow.max_id;
 
   const schemaVersion = readMeta(ftsDb, 'schema_version');
@@ -236,7 +241,7 @@ const syncFtsDatabase = (
   }
 
   const selectBatch = mainClient.prepare(
-    'SELECT id, type, message_id, sender_id, payload FROM events WHERE chat_id = ? AND id > ? ORDER BY id ASC LIMIT ?',
+    'SELECT id, type, message_id, sender_id, payload FROM events WHERE chat_id = ? AND id > ? AND id <= ? ORDER BY id ASC LIMIT ?',
   );
 
   const upsertMsgState = ftsDb.prepare(
@@ -338,7 +343,7 @@ const syncFtsDatabase = (
 
   let indexedEvents = 0;
   while (lastEventId < maxEventId) {
-    const batch = selectBatch.all(chatId, lastEventId, SYNC_BATCH_SIZE) as RawEventRow[];
+    const batch = selectBatch.all(chatId, lastEventId, maxEventId, SYNC_BATCH_SIZE) as RawEventRow[];
     if (batch.length === 0) break;
     applyBatch(batch);
     indexedEvents += batch.length;
@@ -347,22 +352,64 @@ const syncFtsDatabase = (
   return indexedEvents;
 };
 
+const isOnDiskFtsCaughtUp = (
+  mainClient: Database.Database,
+  ftsDbPath: string,
+  chatId: string,
+  maxEventIdCutoff?: number,
+): boolean => {
+  if (!existsSync(ftsDbPath)) return false;
+  const neededRow = (maxEventIdCutoff !== undefined
+    ? mainClient.prepare(
+        'SELECT COALESCE(MAX(id), 0) AS max_id FROM events WHERE chat_id = ? AND id <= ?',
+      ).get(chatId, maxEventIdCutoff)
+    : mainClient.prepare(
+        'SELECT COALESCE(MAX(id), 0) AS max_id FROM events WHERE chat_id = ?',
+      ).get(chatId)) as { max_id: number };
+  const ftsDb = new Database(ftsDbPath, { readonly: true });
+  try {
+    ftsDb.pragma('busy_timeout = 2000');
+    if (readMeta(ftsDb, 'schema_version') !== CHAT_FTS_SCHEMA_VERSION) return false;
+    const rawLast = readMeta(ftsDb, 'last_event_id');
+    const lastId = rawLast !== undefined ? Number(rawLast) : -1;
+    return Number.isInteger(lastId) && lastId >= neededRow.max_id;
+  } catch {
+    return false;
+  } finally {
+    ftsDb.close();
+  }
+};
+
 /**
  * Ensures the per-chat derived FTS & message-state database is caught up with
  * `main.events` and returns either its on-disk path or serialized bytes (for
- * `:memory:` test databases).
+ * `:memory:` databases or read-only handles whose sidecar FTS index is absent/behind).
  */
-export const ensureChatFtsReady = (db: DB, chatId: string): ReadyChatFts => {
+export const ensureChatFtsReady = (
+  db: DB,
+  chatId: string,
+  options?: { readonly maxEventId?: number },
+): ReadyChatFts => {
   const ftsDbPath = resolveChatFtsDbPath(db.$client.name, chatId);
-  if (ftsDbPath === null) {
+  const buildInMemory = (): ReadyChatFts => {
     const memFts = new Database(':memory:');
     try {
-      const indexedEvents = syncFtsDatabase(db.$client, memFts, chatId);
+      const indexedEvents = syncFtsDatabase(db.$client, memFts, chatId, options?.maxEventId);
       const serializedFtsDb = memFts.serialize();
       return { ftsDbPath: null, serializedFtsDb, indexedEvents };
     } finally {
       memFts.close();
     }
+  };
+
+  if (ftsDbPath === null) return buildInMemory();
+
+  // Never open or mutate sidecar FTS files on disk when the caller opened the
+  // main DB read-only (e.g. offline historical replay against a live production DB).
+  if (db.$client.readonly) {
+    if (isOnDiskFtsCaughtUp(db.$client, ftsDbPath, chatId, options?.maxEventId))
+      return { ftsDbPath, serializedFtsDb: null, indexedEvents: 0 };
+    return buildInMemory();
   }
 
   mkdirSync(dirname(ftsDbPath), { recursive: true });

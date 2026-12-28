@@ -138,6 +138,8 @@ export type ChatDbQueryValue = string | number | null;
 export interface ChatDbQueryOptions {
   /** User IDs excluded from `messages` and blocked-sender `events` rows. */
   readonly blockedUserIds?: ReadonlySet<string>;
+  /** Optional inclusive upper bound on `events.id` for historical time-travel queries. */
+  readonly maxEventId?: number;
   /** Maximum rows returned (clamped internally to a hard cap). */
   readonly maxRows?: number;
   /** Execution timeout in milliseconds before terminating the query worker. */

@@ -25,11 +25,31 @@ export {
 } from './fts-query';
 export { CHAT_DB_MAX_FTS_CALLS, rewriteFtsSearchSql } from './fts-sql-rewrite';
 export type { FtsSearchCall, FtsSearchScope, RewrittenFtsSql } from './fts-sql-rewrite';
-export { createDatabase, runMigrations } from './client';
+export { createDatabase, openReadOnlyDatabase, runMigrations } from './client';
 export type { DB } from './client';
 export { loadCustomEmoji, persistCustomEmoji } from './custom-emojis';
 export { loadMediaDescription, persistMediaDescription } from './media';
 export { loadMediaBlob, persistMediaBlob } from './media-blobs';
+export {
+  historicalMessageExists,
+  loadEventsInRange,
+  loadHistoricalBotIdentity,
+  loadHistoricalChatDirectory,
+  loadHistoricalChatMemory,
+  loadHistoricalCodemodeKv,
+  loadHistoricalMessageAttachments,
+  loadHistoricalMessageLinkPreviews,
+  loadHistoricalMessageSnapshot,
+  loadHistoricalTopNumericMessageId,
+  loadHistoricalUserMemory,
+  loadHistoricalWindowSnapshot,
+} from './replay-queries';
+export type {
+  HistoricalBotIdentity,
+  HistoricalChatDirectory,
+  HistoricalProbeTrigger,
+  HistoricalWindowSnapshot,
+} from './replay-queries';
 export { createPlatformStore } from './platform-store';
 export {
   createStickerPackStore,

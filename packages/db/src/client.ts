@@ -45,6 +45,15 @@ export const createDatabase = (dbPath: string, logger: Logger) => {
   return drizzle(sqlite, { schema });
 };
 
+/** Opens an existing SQLite database strictly read-only without creating files or changing journal mode. */
+export const openReadOnlyDatabase = (dbPath: string, logger: Logger): DB => {
+  const log = logger.withContext('db');
+  const sqlite = new Database(dbPath, { readonly: true });
+  sqlite.pragma('busy_timeout = 5000');
+  log.withFields({ path: dbPath, readonly: true }).log('Database opened read-only');
+  return drizzle(sqlite, { schema });
+};
+
 export type DB = ReturnType<typeof createDatabase>;
 
 export const inTransaction = <T>(db: DB, fn: () => T): T =>

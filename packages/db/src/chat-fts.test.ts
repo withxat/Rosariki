@@ -8,7 +8,7 @@ import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 
 import { resolveChatFtsDbPath, warmChatFts } from './chat-fts';
-import { createDatabase, runMigrations } from './client';
+import { createDatabase, openReadOnlyDatabase, runMigrations } from './client';
 import { buildFts5MatchExpr, renderFtsSnippet } from './fts-query';
 import { rewriteFtsSearchSql } from './fts-sql-rewrite';
 import { createChatStores } from './stores';
@@ -467,6 +467,91 @@ describe('per-chat FTS5 search, edit/delete state, and security isolation', () =
       expect(existsSync(`${dbPath}-shm`)).toBe(true);
 
       db.$client.close();
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces maxEventId cutoff across messages, events, and FTS without mutating disk on read-only DBs', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'cahciua-fts-cutoff-'));
+    const dbPath = join(tmpDir, 'cutoff.db');
+    try {
+      const rwDb = createDatabase(dbPath, logger);
+      runMigrations(rwDb, logger);
+      const rwChat = createChatStores(rwDb, '-7001');
+
+      const ev1 = rwChat.events.persistEvent({
+        receivedAtMs: 1_000,
+        timestampSec: 1_700_000_001,
+        utcOffsetMin: 0,
+        payload: {
+          type: 'message',
+          messageId: 'm1',
+          sender: { id: 'u1', displayName: 'Alice', isBot: false },
+          plainText: '过去发生的太阳帆实验',
+          content: [{ type: 'text', text: '过去发生的太阳帆实验' }],
+          attachments: [],
+        },
+      });
+      rwChat.events.persistEvent({
+        receivedAtMs: 2_000,
+        timestampSec: 1_700_000_002,
+        utcOffsetMin: 0,
+        payload: {
+          type: 'message',
+          messageId: 'm2',
+          sender: { id: 'u2', displayName: 'Bob', isBot: false },
+          plainText: '未来发生的太阳帆实验剧透',
+          content: [{ type: 'text', text: '未来发生的太阳帆实验剧透' }],
+          attachments: [],
+        },
+      });
+      rwDb.$client.close();
+
+      // Open strictly read-only with NO sidecar FTS on disk: must fall back to in-memory FTS without writing to disk.
+      const roDb = openReadOnlyDatabase(dbPath, logger);
+      const roChat = createChatStores(roDb, '-7001');
+      const ftsFilePath = resolveChatFtsDbPath(dbPath, '-7001')!;
+      expect(existsSync(ftsFilePath)).toBe(false);
+
+      const cutoffMsgs = await roChat.events.querySql(
+        'SELECT message_id FROM messages ORDER BY event_id ASC',
+        { maxEventId: ev1.id },
+      );
+      expect(cutoffMsgs.rows).toEqual([['m1']]);
+
+      const cutoffEvents = await roChat.events.querySql(
+        'SELECT message_id FROM events ORDER BY id ASC',
+        { maxEventId: ev1.id },
+      );
+      expect(cutoffEvents.rows).toEqual([['m1']]);
+
+      const cutoffFts = await roChat.events.querySql(
+        "SELECT m.message_id FROM fts_search('太阳帆', 'messages') s JOIN messages m ON m.event_id = s.event_id",
+        { maxEventId: ev1.id },
+      );
+      expect(cutoffFts.rows).toEqual([['m1']]);
+      expect(existsSync(ftsFilePath)).toBe(false);
+
+      // Even after an on-disk FTS index is built past ev1, maxEventId still hides future rows & FTS hits.
+      const rwDb2 = createDatabase(dbPath, logger);
+      warmChatFts(rwDb2, ['-7001'], logger);
+      rwDb2.$client.close();
+      expect(existsSync(ftsFilePath)).toBe(true);
+
+      const cutoffOnDiskFts = await roChat.events.querySql(
+        "SELECT m.message_id FROM fts_search('剧透 OR 太阳帆', 'messages') s JOIN messages m ON m.event_id = s.event_id",
+        { maxEventId: ev1.id },
+      );
+      expect(cutoffOnDiskFts.rows).toEqual([['m1']]);
+
+      const cutoffOnDiskEventsFts = await roChat.events.querySql(
+        "SELECT e.message_id FROM fts_search('剧透 OR 太阳帆', 'events') s JOIN events e ON e.id = s.event_id",
+        { maxEventId: ev1.id },
+      );
+      expect(cutoffOnDiskEventsFts.rows).toEqual([['m1']]);
+
+      roDb.$client.close();
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

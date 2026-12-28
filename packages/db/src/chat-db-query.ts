@@ -28,6 +28,7 @@ interface QueryWorkerInput {
   readonly ftsDbPath: string | null;
   readonly serializedFtsDb: Uint8Array | null;
   readonly chatId: string;
+  readonly maxEventId: number | null;
   readonly blockedUserIds: readonly string[];
   readonly blockedSenderKeys: readonly string[];
   readonly sql: string;
@@ -218,6 +219,9 @@ const run = (workerData) => {
     const blockedNotClause = workerData.blockedSenderKeys
       .map((key) => 'NOT sender_key:' + key)
       .join(' ');
+    const ftsMaxEventClause = workerData.maxEventId !== null
+      ? ' AND rowid <= ' + workerData.maxEventId
+      : '';
     const allowedFtsTempTables = new Set();
     let secretMsgStateTable = null;
     let msgStateSource = 'fts_src.message_state';
@@ -235,7 +239,7 @@ const run = (workerData) => {
           'INSERT INTO temp.' + call.tempTableName + ' (event_id, rank) '
           + 'SELECT rowid, bm25(' + ftsTable + ', 0.0, 1.0) AS rank '
           + 'FROM fts_src.' + ftsTable + ' '
-          + 'WHERE ' + ftsTable + ' MATCH ? '
+          + 'WHERE ' + ftsTable + ' MATCH ?' + ftsMaxEventClause + ' '
           + 'ORDER BY rank ASC LIMIT ' + workerData.ftsSafetyLimit
         ).run(finalMatch);
         allowedFtsTempTables.add(call.tempTableName);
@@ -265,7 +269,7 @@ const run = (workerData) => {
         const hits = memFtsDb.prepare(
           'SELECT rowid AS event_id, bm25(' + ftsTable + ', 0.0, 1.0) AS rank '
           + 'FROM ' + ftsTable + ' '
-          + 'WHERE ' + ftsTable + ' MATCH ? '
+          + 'WHERE ' + ftsTable + ' MATCH ?' + ftsMaxEventClause + ' '
           + 'ORDER BY rank ASC LIMIT ' + workerData.ftsSafetyLimit
         ).all(finalMatch);
         if (hits.length > 0) {
@@ -297,6 +301,12 @@ const run = (workerData) => {
     const eventsBlockedClause = blockedList.length > 0
       ? " AND NOT (type IN ('message', 'edit') AND sender_id IN (" + blockedList + '))'
       : '';
+    const messagesMaxEventClause = workerData.maxEventId !== null
+      ? ' AND e.id <= ' + workerData.maxEventId
+      : '';
+    const eventsMaxEventClause = workerData.maxEventId !== null
+      ? ' AND id <= ' + workerData.maxEventId
+      : '';
 
     // Look up latest text / is_edited / is_deleted via PK-indexed scalar
     // subqueries inside a single-table view: SQLite flattenSubquery emits a
@@ -323,7 +333,7 @@ const run = (workerData) => {
       + "COALESCE(json_array_length(e.payload, '$.attachments'), 0) AS attachment_count, "
       + "json_extract(e.payload, '$.attachments') AS attachments_json "
       + 'FROM main.events e '
-      + 'WHERE e.chat_id = ' + chatLiteral + " AND e.type = 'message'" + messagesBlockedClause
+      + 'WHERE e.chat_id = ' + chatLiteral + " AND e.type = 'message'" + messagesBlockedClause + messagesMaxEventClause
     );
     db.exec('CREATE TEMP VIEW messages AS SELECT * FROM temp.' + secretMessagesView);
 
@@ -340,7 +350,7 @@ const run = (workerData) => {
       + 'is_self_sent, '
       + 'payload '
       + 'FROM main.events '
-      + 'WHERE chat_id = ' + chatLiteral + eventsBlockedClause
+      + 'WHERE chat_id = ' + chatLiteral + eventsBlockedClause + eventsMaxEventClause
     );
     db.exec('CREATE TEMP VIEW events AS SELECT * FROM temp.' + secretEventsView);
 
@@ -467,11 +477,18 @@ export const queryChatDb = (
 
   const maxRows = clampInt(options?.maxRows, CHAT_DB_DEFAULT_MAX_ROWS, 1, CHAT_DB_HARD_MAX_ROWS);
   const timeoutMs = clampInt(options?.timeoutMs, CHAT_DB_DEFAULT_TIMEOUT_MS, 500, CHAT_DB_MAX_TIMEOUT_MS);
+  const maxEventId = options?.maxEventId !== undefined
+    ? clampInt(options.maxEventId, 0, 0, Number.MAX_SAFE_INTEGER)
+    : null;
   const blockedUserIds = options?.blockedUserIds ? [...options.blockedUserIds] : [];
   const blockedSenderKeys = blockedUserIds.map(senderKeyToken);
   const rawDbName = db.$client.name;
   const isInMemory = rawDbName === '' || rawDbName === ':memory:';
-  const readyFts = ensureChatFtsReady(db, chatId);
+  const readyFts = ensureChatFtsReady(
+    db,
+    chatId,
+    maxEventId !== null ? { maxEventId } : undefined,
+  );
 
   const workerData: QueryWorkerInput = {
     dbPath: isInMemory ? null : rawDbName,
@@ -479,6 +496,7 @@ export const queryChatDb = (
     ftsDbPath: readyFts.ftsDbPath,
     serializedFtsDb: readyFts.serializedFtsDb,
     chatId,
+    maxEventId,
     blockedUserIds,
     blockedSenderKeys,
     sql: rewritten.rewrittenSql,

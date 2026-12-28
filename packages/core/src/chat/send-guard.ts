@@ -214,6 +214,8 @@ export interface CreateSendMessageGuardParams {
   readonly maxRejectionsPerTurn: number;
   readonly getActiveTasks: () => readonly RunningCodeCellSummary[];
   readonly getActiveSubagents: () => readonly SubagentSummary[];
+  /** Optional clock override for historical time-travel replay; defaults to current wall time. */
+  readonly now?: () => { readonly nowMs: number; readonly utcOffsetMin: number };
 }
 
 export interface SendMessageGuardController {
@@ -256,12 +258,15 @@ export const createSendMessageGuard = (
       return deterministicVerdict;
     }
 
-    const requestedAtMs = Date.now();
+    const startedAtMs = Date.now();
+    const clockSample = params.now
+      ? params.now()
+      : { nowMs: startedAtMs, utcOffsetMin: -new Date(startedAtMs).getTimezoneOffset() };
     const volatileTail = await renderSendGuardVolatileTail({
       model: primaryModel,
       guardModel: model.model,
-      nowMs: requestedAtMs,
-      utcOffsetMin: -new Date(requestedAtMs).getTimezoneOffset(),
+      nowMs: clockSample.nowMs,
+      utcOffsetMin: clockSample.utcOffsetMin,
       activeTasks: getActiveTasks(),
       activeSubagents: getActiveSubagents(),
       draft,
@@ -298,7 +303,7 @@ export const createSendMessageGuard = (
           signal,
           logger: env.logger,
           label: 'send-guard',
-          dumpId: `${env.chatId}-send-guard-${requestedAtMs}`,
+          dumpId: `${env.chatId}-send-guard-${startedAtMs}`,
           promptCacheKey: `${env.chatId}:send-guard`,
         }),
         { signal, logger: log, label: 'send-guard' },
@@ -319,7 +324,7 @@ export const createSendMessageGuard = (
           signal,
           logger: env.logger,
           label: 'send-guard',
-          dumpId: `${env.chatId}-send-guard-${requestedAtMs}`,
+          dumpId: `${env.chatId}-send-guard-${startedAtMs}`,
           promptCacheKey: `${env.chatId}:send-guard`,
         }),
         { signal, logger: log, label: 'send-guard' },
@@ -342,7 +347,7 @@ export const createSendMessageGuard = (
       allow: verdict.allow,
       ...(!verdict.allow ? { reason: verdict.reason, rejectionsThisTurn } : {}),
       model: model.model,
-      ms: Date.now() - requestedAtMs,
+      ms: Date.now() - startedAtMs,
       in: usage.inputTokens,
       out: usage.outputTokens,
       ...(usage.cacheReadTokens > 0 ? { cacheRead: usage.cacheReadTokens } : {}),

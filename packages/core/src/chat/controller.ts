@@ -54,7 +54,7 @@ interface DebounceState {
   readonly senderId?: string;
 }
 
-const buildPrimaryStepNudge = (progress: TurnStepProgress): string | undefined => {
+export const buildPrimaryStepNudge = (progress: TurnStepProgress): string | undefined => {
   if (progress.nudgeCount > 0) return undefined;
   if ((progress.toolCounts.spawn_agent ?? 0) > 0) return undefined;
   const execCount = progress.toolCounts.exec ?? 0;
@@ -66,8 +66,6 @@ const buildPrimaryStepNudge = (progress: TurnStepProgress): string | undefined =
     : '';
   return `Note: This turn has reached ${progress.turnSteps} steps (${execCount} exec calls${deltaPart}). If you are ready to wrap up in 1–2 steps, go ahead and finish; if substantial code reading, debugging, or multi-step investigation remains, hand off the remaining work (with your findings so far) to \`spawn_agent\` so the main chat context stays lean.`;
 };
-
-export const buildPrimaryStepNudgeForTesting = buildPrimaryStepNudge;
 
 export const createChatController = (env: ChatEnv): ChatController => {
   const { chatId, config, services, stores } = env;

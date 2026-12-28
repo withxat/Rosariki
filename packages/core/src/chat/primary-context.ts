@@ -163,18 +163,31 @@ export const createPrimaryHistory = (deps: PrimaryHistoryDeps): AgentHistory => 
   };
 };
 
+export interface PrimaryContextClock {
+  readonly nowMs: number;
+  readonly utcOffsetMin: number;
+}
+
 export interface PrimaryContextDeps {
   readonly env: ChatEnv;
   readonly getPrimaryModel: () => string;
   readonly getRunningTasks: () => RunningCodeCellSummary[];
   readonly getActiveSubagents: () => SubagentSummary[];
+  /** Optional clock override for historical time-travel replay; defaults to current wall time. */
+  readonly now?: () => PrimaryContextClock;
 }
+
+const defaultClock = (): PrimaryContextClock => {
+  const nowMs = Date.now();
+  return { nowMs, utcOffsetMin: -new Date(nowMs).getTimezoneOffset() };
+};
 
 export const createPrimaryContextSource = (
   deps: PrimaryContextDeps,
   trigger: PrimaryTurnTrigger,
 ): ContextSource => {
   const { env, getPrimaryModel, getRunningTasks, getActiveSubagents } = deps;
+  const clock = deps.now ?? defaultClock;
   const { chatId, services, stores } = env;
 
   return {
@@ -184,11 +197,11 @@ export const createPrimaryContextSource = (
       const stickerPacks = stores.window.ensureStickerPacksSnapshot(
         () => services.stickerPacks.buildWindowSnapshot(chatId),
       );
-      const nowMs = Date.now();
+      const { nowMs, utcOffsetMin } = clock();
       const volatileTail = await renderPrimaryVolatileTail({
         model: getPrimaryModel(),
         nowMs,
-        utcOffsetMin: -new Date(nowMs).getTimezoneOffset(),
+        utcOffsetMin,
         activeTasks: getRunningTasks(),
         activeSubagents: getActiveSubagents(),
         trigger,
@@ -210,11 +223,11 @@ export const createPrimaryContextSource = (
         cursorEventId: window.cursorEventId,
         slice: { afterEventId: afterCursor, excludeSelfGenerated: true },
       });
-      const nowMs = Date.now();
+      const { nowMs, utcOffsetMin } = clock();
       const volatileTail = await renderPrimaryVolatileTail({
         model: getPrimaryModel(),
         nowMs,
-        utcOffsetMin: -new Date(nowMs).getTimezoneOffset(),
+        utcOffsetMin,
         activeTasks: getRunningTasks(),
         activeSubagents: getActiveSubagents(),
         ...(reason === 'turn_start' ? { trigger } : {}),
