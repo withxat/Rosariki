@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { NonRetriableEnrichmentError } from './enrich';
 import { ProviderError } from './errors';
-import { isProgrammerError, isTransientError, retryTransient } from './retry';
+import { isProgrammerError, isTransientError, parseRetryAfterMs, retryTransient } from './retry';
 
 describe('retryTransient and isTransientError', () => {
   it('classifies transient vs permanent and programmer errors accurately', () => {
@@ -44,5 +44,16 @@ describe('retryTransient and isTransientError', () => {
     const ac = new AbortController();
     ac.abort(new Error('cancelled'));
     await expect(retryTransient(async () => 'never', { signal: ac.signal })).rejects.toThrow('cancelled');
+  });
+
+  it('parses retry-after-ms, delta-seconds, and HTTP-date while ignoring blank headers', () => {
+    expect(parseRetryAfterMs(undefined)).toBeUndefined();
+    expect(parseRetryAfterMs(new Headers({ 'retry-after': '   ' }))).toBeUndefined();
+    expect(parseRetryAfterMs(new Headers({ 'retry-after-ms': '250' }))).toBe(250);
+    expect(parseRetryAfterMs(new Headers({ 'retry-after': '3' }))).toBe(3_000);
+    const futureDate = new Date(Date.now() + 10_000).toUTCString();
+    const parsedDateMs = parseRetryAfterMs(new Headers({ 'retry-after': futureDate }));
+    expect(parsedDateMs).toBeGreaterThan(5_000);
+    expect(parsedDateMs).toBeLessThanOrEqual(11_000);
   });
 });

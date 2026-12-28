@@ -205,6 +205,7 @@ export {
   DEFAULT_RETRY_MAX_DELAY_MS,
   isProgrammerError,
   isTransientError,
+  parseRetryAfterMs,
   raceWithAbort,
   retryTransient,
 } from './retry';

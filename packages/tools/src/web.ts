@@ -1,6 +1,7 @@
 import type { ToolDefinition } from '@cahciua/agent';
-import { retryTransient } from '@cahciua/contracts';
+import { parseRetryAfterMs, retryTransient } from '@cahciua/contracts';
 import type { WebFetchConfig, WebSearchConfig } from '@cahciua/contracts';
+import type { Logger } from '@guiiai/logg';
 import * as v from 'valibot';
 
 interface WebSearchResultItem {
@@ -21,25 +22,68 @@ const combineTimeoutSignal = (timeoutMs: number, signal?: AbortSignal): AbortSig
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 };
 
-const makeHttpStatusError = (status: number, message: string): Error =>
-  Object.assign(new Error(message), { status });
+const WEB_RETRY_MAX_RETRIES = 3;
+const WEB_RETRY_BASE_DELAY_MS = 1_000;
+const WEB_RETRY_MAX_DELAY_MS = 6_000;
+
+class HttpStatusError extends Error {
+  readonly status: number;
+  readonly retryAfterMs?: number;
+
+  constructor(status: number, message: string, headers?: Headers) {
+    super(message);
+    this.status = status;
+    this.retryAfterMs = parseRetryAfterMs(headers);
+  }
+}
+
+const getHttpRetryAfterMs = (error: unknown): number | undefined =>
+  error instanceof HttpStatusError ? error.retryAfterMs : undefined;
+
+const retryWebRequest = async <T>(
+  url: string,
+  logger: Logger,
+  fn: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> =>
+  await retryTransient(fn, {
+    maxRetries: WEB_RETRY_MAX_RETRIES,
+    baseDelayMs: WEB_RETRY_BASE_DELAY_MS,
+    maxDelayMs: WEB_RETRY_MAX_DELAY_MS,
+    signal,
+    getRetryAfterMs: getHttpRetryAfterMs,
+    onRetry: ({ error, attempt, maxRetries, delayMs }) => {
+      logger
+        .withContext('web')
+        .withFields({ url, attempt, maxRetries, delayMs })
+        .withError(error)
+        .warn('Transient web tool error; retrying');
+    },
+  });
 
 const postSearchJson = async <T>(
   url: string,
   headers: Record<string, string>,
   body: Record<string, unknown>,
+  logger: Logger,
   signal?: AbortSignal,
 ): Promise<T> =>
-  await retryTransient(async () => {
+  await retryWebRequest(url, logger, async () => {
     const resp = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
+      // Avoid Undici reusing stale keep-alive sockets silently reset by upstream edges (e.g. api.microsoft.ai:443).
+      headers: {
+        'Content-Type': 'application/json',
+        Connection: 'close',
+        ...headers,
+      },
       body: JSON.stringify(body),
       signal: combineTimeoutSignal(SEARCH_TIMEOUT_MS, signal),
     });
-    if (!resp.ok) throw makeHttpStatusError(resp.status, `HTTP ${resp.status}: ${url}`);
+    if (!resp.ok)
+      throw new HttpStatusError(resp.status, `HTTP ${resp.status}: ${url}`, resp.headers);
     return await resp.json() as T;
-  }, { maxRetries: 2, baseDelayMs: 500, maxDelayMs: 3_000, signal });
+  }, signal);
 
 const nonEmptyString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() !== '' ? value : undefined;
@@ -70,6 +114,7 @@ const toResultItem = (
 const searchWeb = async (
   config: WebSearchConfig,
   query: string,
+  logger: Logger,
   signal?: AbortSignal,
 ): Promise<WebSearchResultItem[]> => {
   switch (config.provider) {
@@ -82,7 +127,7 @@ const searchWeb = async (
       search_depth: 'basic',
       include_answer: false,
       max_results: SEARCH_MAX_RESULTS,
-    }, signal);
+    }, logger, signal);
     return (data.results ?? []).flatMap(r => toResultItem(r.title, r.url, r.content, r.published_date));
   }
   case 'microsoft-grounding': {
@@ -95,7 +140,7 @@ const searchWeb = async (
       maxResults: SEARCH_MAX_RESULTS,
       maxLength: SEARCH_MAX_SNIPPET_CHARS,
       contentFormat: 'passage',
-    }, signal);
+    }, logger, signal);
     return (data.webResults ?? []).flatMap(r =>
       toResultItem(r.title, r.url, r.content, nonEmptyString(r.lastUpdatedAt) ?? nonEmptyString(r.crawledAt)));
   }
@@ -106,7 +151,7 @@ const searchWeb = async (
       Accept: 'application/json',
       'X-Retain-Images': 'none',
       Authorization: `Bearer ${config.apiKey}`,
-    }, { q: query, count: SEARCH_MAX_RESULTS }, signal);
+    }, { q: query, count: SEARCH_MAX_RESULTS }, logger, signal);
     return (data.data ?? []).flatMap(r => toResultItem(r.title, r.url, r.content, r.date));
   }
   case 'exa': {
@@ -120,7 +165,7 @@ const searchWeb = async (
       numResults: SEARCH_MAX_RESULTS,
       type: 'auto',
       contents: { text: { maxCharacters: SEARCH_MAX_SNIPPET_CHARS } },
-    }, signal);
+    }, logger, signal);
     return (data.results ?? []).flatMap(r => toResultItem(r.title, r.url, r.text, r.publishedDate));
   }
   }
@@ -136,13 +181,15 @@ interface JinaReaderResponse {
 const fetchWebPage = async (
   config: WebFetchConfig,
   url: string,
+  logger: Logger,
   signal?: AbortSignal,
 ): Promise<{ title?: string; url: string; content: string }> => {
   const endpoint = `https://r.jina.ai/${url}`;
-  return await retryTransient(async () => {
+  return await retryWebRequest(endpoint, logger, async () => {
     const resp = await fetch(endpoint, {
       headers: {
         Accept: 'application/json',
+        Connection: 'close',
         'X-Engine': 'auto',
         'X-Timeout': String(JINA_PAGE_TIMEOUT_SEC),
         ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
@@ -166,7 +213,7 @@ const fetchWebPage = async (
       const message = !resp.ok && !detail
         ? `HTTP ${status}: ${endpoint}`
         : `Jina Reader failed (${status})${detail ? `: ${detail}` : ''}`;
-      throw makeHttpStatusError(status, message);
+      throw new HttpStatusError(status, message, resp.headers);
     }
 
     return {
@@ -174,21 +221,24 @@ const fetchWebPage = async (
       content: body.data.content ?? '',
       ...(body.data.title ? { title: body.data.title } : {}),
     };
-  }, { maxRetries: 2, baseDelayMs: 500, maxDelayMs: 3_000, signal });
+  }, signal);
 };
 
 const WebSearchSchema = v.object({
   query: v.pipe(v.string(), v.minLength(1), v.description('The search query.')),
 });
 
-export const createWebSearchTool = (config: WebSearchConfig): ToolDefinition => ({
+export const createWebSearchTool = (deps: {
+  readonly config: WebSearchConfig;
+  readonly logger: Logger;
+}): ToolDefinition => ({
   name: 'web_search',
   description: 'Search the web. Returns up to 5 results with title, URL, and a concise query-focused excerpt (up to ~600 chars each). Use web_fetch when you need full page details.',
   schema: WebSearchSchema,
   meta: { concurrency: 'parallel', recordEvent: true, truncateOutput: true },
   execute: async (input, ctx) => {
     const { query } = input as v.InferOutput<typeof WebSearchSchema>;
-    const results = await searchWeb(config, query, ctx.signal);
+    const results = await searchWeb(deps.config, query, deps.logger, ctx.signal);
     return { content: JSON.stringify({ results }) };
   },
 });
@@ -197,14 +247,17 @@ const WebFetchSchema = v.object({
   url: v.pipe(v.string(), v.minLength(1), v.description('The full URL of the page to fetch (including https://).')),
 });
 
-export const createWebFetchTool = (config: WebFetchConfig): ToolDefinition => ({
+export const createWebFetchTool = (deps: {
+  readonly config: WebFetchConfig;
+  readonly logger: Logger;
+}): ToolDefinition => ({
   name: 'web_fetch',
   description: 'Fetch a web page by URL and return its content as clean, readable Markdown. Inside exec, extract or slice the relevant section when a page is long rather than printing the whole document.',
   schema: WebFetchSchema,
   meta: { concurrency: 'parallel', recordEvent: true, truncateOutput: true },
   execute: async (input, ctx) => {
     const { url } = input as v.InferOutput<typeof WebFetchSchema>;
-    const result = await fetchWebPage(config, url, ctx.signal);
+    const result = await fetchWebPage(deps.config, url, deps.logger, ctx.signal);
     const header = [
       result.title ? `Title: ${result.title}` : undefined,
       `URL: ${result.url}`,

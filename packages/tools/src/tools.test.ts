@@ -1643,7 +1643,7 @@ describe('L4 tools and codemode runtime', () => {
       }), { status: 200 }));
 
       const msExec = createToolExecutor({
-        tools: [createWebSearchTool({ provider: 'microsoft-grounding', apiKey: 'ms-key' })],
+        tools: [createWebSearchTool({ config: { provider: 'microsoft-grounding', apiKey: 'ms-key' }, logger })],
         toolOutputStore: stores.toolOutputs,
         maxToolTextBytes: 8_000,
         logger,
@@ -1667,7 +1667,7 @@ describe('L4 tools and codemode runtime', () => {
         results: [{ title: 'Exa A', url: 'https://example.com/e', text: 'x'.repeat(900) }],
       }), { status: 200 }));
       const exaExec = createToolExecutor({
-        tools: [createWebSearchTool({ provider: 'exa', apiKey: 'exa-key' })],
+        tools: [createWebSearchTool({ config: { provider: 'exa', apiKey: 'exa-key' }, logger })],
         toolOutputStore: stores.toolOutputs,
         maxToolTextBytes: 8_000,
         logger,
@@ -1683,6 +1683,71 @@ describe('L4 tools and codemode runtime', () => {
       const exaParsed = JSON.parse(exaText) as { results: Array<{ snippet: string }> };
       expect(exaParsed.results[0]!.snippet).toBe(`${'x'.repeat(600)}…`);
     } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('sends Connection: close on web_search, retries 3 transient failures with logging, and honors Retry-After', async () => {
+    const db = createDatabase(':memory:', logger);
+    runMigrations(db, logger);
+    const stores = createChatStores(db, '-1001');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const retryDelayMs: unknown[] = [];
+
+    const stubLogger = {
+      withContext: () => ({
+        withFields: (fields: Record<string, unknown>) => ({
+          withError: () => ({
+            warn: () => {
+              retryDelayMs.push(fields.delayMs);
+            },
+          }),
+        }),
+      }),
+    } as unknown as typeof logger;
+
+    vi.useFakeTimers();
+    try {
+      fetchSpy
+        .mockRejectedValueOnce(new TypeError('fetch failed'))
+        .mockRejectedValueOnce(new TypeError('fetch failed'))
+        .mockRejectedValueOnce(new TypeError('fetch failed'))
+        .mockResolvedValueOnce(new Response(JSON.stringify({
+          webResults: [{ title: 'Recovered', url: 'https://example.com/ok', content: 'ok' }],
+        }), { status: 200 }));
+
+      const exec = createToolExecutor({
+        tools: [createWebSearchTool({ config: { provider: 'microsoft-grounding', apiKey: 'ms-key' }, logger: stubLogger })],
+        toolOutputStore: stores.toolOutputs,
+        maxToolTextBytes: 8_000,
+        logger,
+      });
+
+      const pending = exec.execute({ callId: 'w-retry-1', name: 'web_search', args: { query: 'retry test' } });
+      await vi.runAllTimersAsync();
+      const res = await pending;
+
+      const [, firstInit] = fetchSpy.mock.calls[0]!;
+      expect((firstInit?.headers as Record<string, string>).Connection).toBe('close');
+      const parsed = JSON.parse((res.content[0] as { text: string }).text) as { results: Array<{ title: string }> };
+      expect(parsed.results[0]!.title).toBe('Recovered');
+
+      retryDelayMs.length = 0;
+      fetchSpy
+        .mockResolvedValueOnce(new Response('rate limited', { status: 429, headers: { 'Retry-After': '2' } }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({
+          webResults: [{ title: 'After 429', url: 'https://example.com/429', content: 'ok' }],
+        }), { status: 200 }));
+
+      const pending429 = exec.execute({ callId: 'w-retry-2', name: 'web_search', args: { query: 'rate limit' } });
+      await vi.runAllTimersAsync();
+      const res429 = await pending429;
+
+      const parsed429 = JSON.parse((res429.content[0] as { text: string }).text) as { results: Array<{ title: string }> };
+      expect(parsed429.results[0]!.title).toBe('After 429');
+      expect(retryDelayMs).toEqual([2_000]);
+    } finally {
+      vi.useRealTimers();
       fetchSpy.mockRestore();
     }
   });

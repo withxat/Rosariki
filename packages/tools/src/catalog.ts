@@ -671,9 +671,9 @@ const buildSharedToolMap = (deps: SharedToolsDeps): Map<SubagentInternalToolName
   const map = new Map<SubagentInternalToolName, ToolDefinition>();
   map.set('bash', createBashTool({ runtime: deps.runtime }));
   if (deps.toolsConfig.webSearch)
-    map.set('web_search', createWebSearchTool(deps.toolsConfig.webSearch));
+    map.set('web_search', createWebSearchTool({ config: deps.toolsConfig.webSearch, logger: deps.logger }));
   if (deps.toolsConfig.webFetch)
-    map.set('web_fetch', createWebFetchTool(deps.toolsConfig.webFetch));
+    map.set('web_fetch', createWebFetchTool({ config: deps.toolsConfig.webFetch, logger: deps.logger }));
   map.set('download_file', createDownloadFileTool(deps));
   map.set('read_image', createReadImageTool(deps));
   if (deps.imageGen && deps.imageGen.models.length > 0 && deps.generatedImages) {

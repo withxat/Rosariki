@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import {
   classifyProviderErrorMessage,
+  parseRetryAfterMs,
   previewForLog,
   ProviderError,
 } from '@cahciua/contracts';
@@ -113,23 +114,6 @@ export const createDumpingFetch = (dumpCtx: DumpContext): typeof fetch => {
   // the global `FormData` serialized by `normalizeFetchInit`.
   dumpingFetch.Response = Response;
   return dumpingFetch;
-};
-
-const parseRetryAfterMs = (headers?: Headers): number | undefined => {
-  if (!headers) return undefined;
-  const msHeader = headers.get('retry-after-ms');
-  if (msHeader !== null) {
-    const parsedMs = Number(msHeader.trim());
-    if (Number.isFinite(parsedMs) && parsedMs >= 0) return parsedMs;
-  }
-  const secHeader = headers.get('retry-after');
-  if (secHeader === null) return undefined;
-  const trimmed = secHeader.trim();
-  const parsedSec = Number(trimmed);
-  if (Number.isFinite(parsedSec) && parsedSec >= 0) return Math.round(parsedSec * 1000);
-  const dateMs = Date.parse(trimmed);
-  if (Number.isFinite(dateMs)) return Math.max(0, dateMs - Date.now());
-  return undefined;
 };
 
 const extractErrorMetadata = (error: unknown): {

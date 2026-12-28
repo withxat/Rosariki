@@ -33,6 +33,26 @@ const hasTransientHttpStatus = (status: unknown): boolean =>
   typeof status === 'number' && (status === 408 || status === 429 || (status >= 500 && status <= 599));
 
 /**
+ * Parses `retry-after-ms` or standard `Retry-After` (delta-seconds or HTTP-date)
+ * into a non-negative delay in milliseconds, ignoring missing or blank headers.
+ */
+export const parseRetryAfterMs = (headers?: Headers): number | undefined => {
+  if (!headers) return undefined;
+  const msHeader = headers.get('retry-after-ms')?.trim();
+  if (msHeader) {
+    const parsedMs = Number(msHeader);
+    if (Number.isFinite(parsedMs) && parsedMs >= 0) return parsedMs;
+  }
+  const secHeader = headers.get('retry-after')?.trim();
+  if (!secHeader) return undefined;
+  const parsedSec = Number(secHeader);
+  if (Number.isFinite(parsedSec) && parsedSec >= 0) return Math.round(parsedSec * 1000);
+  const dateMs = Date.parse(secHeader);
+  if (Number.isFinite(dateMs)) return Math.max(0, dateMs - Date.now());
+  return undefined;
+};
+
+/**
  * Classifies whether an error represents a transient network, timeout, rate-limit,
  * or upstream availability failure that is safe to retry with backoff.
  */
