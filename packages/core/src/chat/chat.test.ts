@@ -756,16 +756,16 @@ describe('L6 chat wakeup, commands, breakpoints, probe, and controller', () => {
     expect(stickerOnlyNoAct.decision).toBe('no_action');
     expect(stickerOnlyNoAct.encourageSticker).toBeUndefined();
 
-    // should_echo triggers act standalone at the calibrated 0.15 threshold and sets encourageEcho when not vetoed
+    // should_echo triggers act standalone above threshold and sets encourageEcho when not vetoed
     const echoStandalone = evaluateProbeDecisions(makeProbeAnswers({
-      should_echo: { type: 'predicate', name: 'should_echo', probability: 0.18 },
+      should_echo: { type: 'predicate', name: 'should_echo', probability: 0.35 },
     }), { hasModeration: false });
     expect(echoStandalone.decision).toBe('act');
     expect(echoStandalone.encourageEcho).toBe(true);
     expect(echoStandalone.reason).toContain('group echo moment');
 
     const echoBelowThreshold = evaluateProbeDecisions(makeProbeAnswers({
-      should_echo: { type: 'predicate', name: 'should_echo', probability: 0.10 },
+      should_echo: { type: 'predicate', name: 'should_echo', probability: 0.26 },
     }), { hasModeration: false });
     expect(echoBelowThreshold.decision).toBe('no_action');
     expect(echoBelowThreshold.encourageEcho).toBeUndefined();

@@ -82,11 +82,10 @@ export interface ProbeDecisionThresholds {
 //   silent spam cleanup.
 // - `stickerCue` never triggers `act` on its own; it sets advisory `encourageSticker` only on
 //   already-active conversational turns.
-// - `shouldEcho` is a standalone conversational trigger for active group echo/repeat chains
-//   (calibrated on a 279-sample stratified benchmark with gpt-6-luna-decisions: 69 real text/
-//   sticker echo chains vs. 210 hard and base-rate negatives, achieving 62% recall with 0/210
-//   standalone false wakeups at 0.15). Still subject to `staySilent`, `directedToOther`, and
-//   `!needsSpam` vetoes so duplicate spam floods never inject `encourageEcho`.
+// - `shouldEcho` is a standalone conversational trigger for active group echo/repeat chains.
+//   Across 4,251 production probes, unvetoed non-echo scores peaked at 0.26 while genuine
+//   text/sticker echo chains scored 0.35-0.86. Subject to `staySilent`, `directedToOther`,
+//   and `!needsSpam` vetoes so duplicate spam floods never inject `encourageEcho`.
 export const DEFAULT_PROBE_DECISION_THRESHOLDS: ProbeDecisionThresholds = {
   directlyEngaged: 0.50,
   replyExpected: 0.08,
@@ -95,7 +94,7 @@ export const DEFAULT_PROBE_DECISION_THRESHOLDS: ProbeDecisionThresholds = {
   strongDirectExpected: 0.70,
   staySilent: 0.85,
   stickerCue: 0.55,
-  shouldEcho: 0.15,
+  shouldEcho: 0.30,
   spamModeration: 0.80,
 };
 
