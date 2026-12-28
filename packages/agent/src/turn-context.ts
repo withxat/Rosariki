@@ -14,7 +14,7 @@ import type { Logger } from '@guiiai/logg';
 import type { SessionLedger } from './session-ledger';
 import type { ToolExecutor } from './tool-executor';
 import type { ExecutedToolCall } from './tool-types';
-import type { AgentHistory, AgentPhase } from './types';
+import type { AgentHistory, AgentPhase, TurnStepProgress } from './types';
 
 export interface ModelStepRecordInput {
   readonly requestedAtMs: number;
@@ -36,6 +36,7 @@ export interface TurnRuntime {
   readonly role: AgentSessionRole;
   readonly systemPrompt: string;
   readonly retry?: RetryPolicy;
+  readonly buildStepNudge?: (progress: TurnStepProgress) => string | undefined;
   readonly ledger: SessionLedger;
   readonly sessionStore: AgentSessionStore;
   readonly toolExecutor: ToolExecutor;

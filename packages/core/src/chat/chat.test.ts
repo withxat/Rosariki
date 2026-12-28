@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CHAT_SLASH_COMMANDS, isAuthorizedOperator, parseChatSlashCommand } from './commands';
 import { selectColdCompactionPrefix, selectCompactionBreakpoint } from './compaction-breakpoint';
-import { createChatController } from './controller';
+import { buildPrimaryStepNudgeForTesting, createChatController } from './controller';
 import { evaluateProbeDecisions } from './probe';
 import {
   checkSendGuardDeterministic,
@@ -1452,5 +1452,44 @@ describe('L6 chat wakeup, commands, breakpoints, probe, and controller', () => {
     const afterClearSnap = stores.codemodeStore('primary').openSnapshot();
     expect(afterClearSnap.get('k')).toBeUndefined();
     afterClearSnap.close();
+  });
+
+  it('triggers buildPrimaryStepNudge only on deep exec/token-heavy turns without prior nudge or delegation', () => {
+    const stepNudge = buildPrimaryStepNudgeForTesting({
+      turnSteps: 6,
+      toolCounts: { exec: 4, send_message: 1 },
+      turnInputTokenDelta: 12_400,
+      nudgeCount: 0,
+    });
+    expect(stepNudge?.trim().length).toBeGreaterThan(0);
+
+    const tokenNudge = buildPrimaryStepNudgeForTesting({
+      turnSteps: 4,
+      toolCounts: { exec: 3 },
+      turnInputTokenDelta: 30_000,
+      nudgeCount: 0,
+    });
+    expect(tokenNudge?.trim().length).toBeGreaterThan(0);
+
+    expect(buildPrimaryStepNudgeForTesting({
+      turnSteps: 8,
+      toolCounts: { exec: 6 },
+      turnInputTokenDelta: 50_000,
+      nudgeCount: 1,
+    })).toBeUndefined();
+
+    expect(buildPrimaryStepNudgeForTesting({
+      turnSteps: 8,
+      toolCounts: { exec: 6, spawn_agent: 1 },
+      turnInputTokenDelta: 50_000,
+      nudgeCount: 0,
+    })).toBeUndefined();
+
+    expect(buildPrimaryStepNudgeForTesting({
+      turnSteps: 8,
+      toolCounts: { send_message: 3, react: 2 },
+      turnInputTokenDelta: 40_000,
+      nudgeCount: 0,
+    })).toBeUndefined();
   });
 });

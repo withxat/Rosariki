@@ -49,7 +49,7 @@ const hashSystemPrompt = (systemPrompt: string): string =>
  * recovery, and phase tracking.
  */
 export const createAgent = (config: AgentConfig, deps: AgentDeps): Agent => {
-  const { role, systemPrompt, tools, compaction, retry } = config;
+  const { role, systemPrompt, tools, compaction, retry, buildStepNudge } = config;
   const { driver, sessionStore, toolOutputStore, history, describeImage, logger } = deps;
   const maxToolTextBytes = config.maxToolTextBytes ?? DEFAULT_MAX_TOOL_TEXT_BYTES;
   const systemHash = hashSystemPrompt(systemPrompt);
@@ -264,6 +264,7 @@ export const createAgent = (config: AgentConfig, deps: AgentDeps): Agent => {
       role,
       systemPrompt,
       retry,
+      buildStepNudge,
       ledger,
       sessionStore,
       toolExecutor,

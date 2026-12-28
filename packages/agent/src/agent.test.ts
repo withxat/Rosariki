@@ -19,7 +19,7 @@ import { runWithOverflowRecovery } from './compaction';
 import { createSerialExecutor } from './serial-executor';
 import { createToolExecutor } from './tool-executor';
 import type { ToolDefinition } from './tool-types';
-import type { AgentHistory, AgentToolCallRecord, AgentTurnEvent } from './types';
+import type { AgentHistory, AgentToolCallRecord, AgentTurnEvent, TurnStepProgress } from './types';
 
 const logger = createLogg('agent-test');
 
@@ -1235,5 +1235,112 @@ describe('agent runtime, compaction, retry, quarantine, and serial executor', ()
       'step:2:false',
       'turn_ended',
     ]);
+  });
+
+  it('injects append-only runtime step nudges only when continuing, increments nudgeCount, and skips on yield or stop_batch exit', async () => {
+    const db = createDatabase(':memory:', logger);
+    runMigrations(db, logger);
+    const stores = createChatStores(db, '-1010');
+
+    const recordedNotifs: Array<readonly HostToolNotification[]> = [];
+    const seenProgress: TurnStepProgress[] = [];
+
+    const execTool: ToolDefinition = {
+      name: 'exec',
+      description: 'run',
+      schema: v.object({}),
+      meta: { concurrency: 'parallel', recordEvent: false, truncateOutput: false },
+      execute: () => ({ content: 'ok', turnControl: 'continue' }),
+    };
+    const yieldTool: ToolDefinition = {
+      name: 'send_message',
+      description: 'send',
+      schema: v.object({}),
+      meta: { concurrency: 'exclusive', recordEvent: false, truncateOutput: false },
+      execute: () => ({ content: '{"ok":true}', turnControl: 'yield' }),
+    };
+    const stopTool: ToolDefinition = {
+      name: 'stop_self',
+      description: 'stop',
+      schema: v.object({}),
+      meta: { concurrency: 'exclusive', recordEvent: false, truncateOutput: false },
+      execute: () => ({ content: '{"ok":true}', turnControl: 'stop_batch' }),
+    };
+
+    const fake = createFakeLlmDriver({
+      onToolNotifications: notifs => {
+        recordedNotifs.push(notifs);
+      },
+      onStep: ({ stepNumber }) => {
+        if (stepNumber === 1)
+          return { text: '', toolCalls: [{ callId: 'c1', name: 'exec', args: '{}' }], usage: usageOf(1_000) };
+        if (stepNumber === 2)
+          return { text: '', toolCalls: [{ callId: 'c2', name: 'exec', args: '{}' }], usage: usageOf(3_500) };
+        if (stepNumber === 3)
+          return { text: '', toolCalls: [{ callId: 'c3', name: 'exec', args: '{}' }], usage: usageOf(5_000) };
+        if (stepNumber === 4)
+          return { text: '', toolCalls: [{ callId: 'c4', name: 'send_message', args: '{}' }], usage: usageOf(6_000) };
+        return { text: '', toolCalls: [{ callId: 'c5', name: 'stop_self', args: '{}' }], usage: usageOf(10_000) };
+      },
+    });
+
+    const agent = createAgent(
+      {
+        role: 'primary',
+        systemPrompt: 'sys',
+        tools: [execTool, yieldTool, stopTool],
+        compaction: {
+          maxContextTokens: 100_000,
+          eager: false,
+          fallbackSystemPrompt: 'compact sys',
+          fallbackInstruction: 'summarize cold',
+        },
+        retry: { maxRetries: 0 },
+        buildStepNudge: progress => {
+          seenProgress.push({ ...progress, toolCounts: { ...progress.toolCounts } });
+          if (progress.nudgeCount > 0) return undefined;
+          if (progress.turnSteps >= 2 && (progress.toolCounts.exec ?? 0) >= 2)
+            return `nudge at step ${progress.turnSteps} (+${progress.turnInputTokenDelta})`;
+          return undefined;
+        },
+      },
+      {
+        driver: fake.driver,
+        sessionStore: stores.session('primary'),
+        toolOutputStore: stores.toolOutputs,
+        history: {
+          getEpoch: () => 1,
+          advanceCursor: () => {},
+          appendToolCall: () => {},
+          commitCompaction: () => {},
+          selectCompaction: () => null,
+        },
+        logger,
+      },
+    );
+
+    const ctx = {
+      loadFullWindow: () => ({ cursor: 1, prompt: plainPrompt([{ kind: 'text', text: 'start' }]) }),
+      loadDelta: () => ({ cursor: 1, prompt: plainPrompt([]), hasExternalContent: false }),
+    };
+
+    const t1 = await agent.runTurn({ context: ctx });
+    expect(t1.status).toBe('completed');
+    expect(fake.stepCount()).toBe(4);
+
+    expect(seenProgress).toEqual([
+      { turnSteps: 1, toolCounts: { exec: 1 }, turnInputTokenDelta: 0, nudgeCount: 0 },
+      { turnSteps: 2, toolCounts: { exec: 2 }, turnInputTokenDelta: 2_500, nudgeCount: 0 },
+      { turnSteps: 3, toolCounts: { exec: 3 }, turnInputTokenDelta: 4_000, nudgeCount: 1 },
+    ]);
+    expect(recordedNotifs).toEqual([
+      [expect.objectContaining({ toolName: 'runtime', text: 'nudge at step 2 (+2500)' })],
+    ]);
+
+    seenProgress.length = 0;
+    const t2 = await agent.runTurn({ context: ctx });
+    expect(t2.status).toBe('completed');
+    expect(fake.stepCount()).toBe(5);
+    expect(seenProgress).toEqual([]);
   });
 });

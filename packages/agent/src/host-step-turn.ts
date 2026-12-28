@@ -43,6 +43,10 @@ export const runHostStepAttempt = async (
   let currentFedCursor = row.lastFedCursor;
   let currentImages = row.activeImageCount;
   let currentSteps = row.stepCount;
+  let turnSteps = 0;
+  let turnStartInputTokens: number | undefined;
+  let turnNudgeCount = 0;
+  const turnToolCounts: Record<string, number> = {};
   let nextCursor = attempt.initialNextCursor;
   let nextImages = attempt.initialNextImages;
   let pendingUserPrompt: PromptEnvelope | undefined = attempt.initialPrompt;
@@ -102,6 +106,9 @@ export const runHostStepAttempt = async (
       currentFedCursor = Math.max(currentFedCursor, nextCursor);
       currentImages = nextImages;
       currentSteps += 1;
+      turnSteps += 1;
+      if (turnStartInputTokens === undefined && stepRes.usage.inputTokens > 0)
+        turnStartInputTokens = stepRes.usage.inputTokens;
       rt.addUsage(stepRes.usage);
 
       const pendingMap = new Map<string, ToolCall>(stepRes.toolCalls.map(c => [c.callId, c]));
@@ -158,6 +165,9 @@ export const runHostStepAttempt = async (
       });
       if (signal?.aborted) return { status: 'aborted' };
 
+      for (const call of executed)
+        turnToolCounts[call.name] = (turnToolCounts[call.name] ?? 0) + 1;
+
       const anyError = executed.some(r => r.isError);
       const shouldStopBatch = !anyError && executed.some(r => r.turnControl === 'stop_batch');
       const shouldYieldAll = !anyError && executed.every(r => r.turnControl === 'yield');
@@ -204,20 +214,47 @@ export const runHostStepAttempt = async (
       }
 
       const steer = await tryQueueSteer();
-      if (steer === 'steered') {
-        rt.completeStep(true);
-        continue;
-      }
       if (steer === 'reseed') {
         rt.requeueToolNotifications(arrivedNotifs);
         rt.completeStep(true);
         return { status: 'reseed' };
       }
 
-      if (shouldStopBatch && arrivedNotifs.length === 0) {
+      if (steer !== 'steered' && shouldStopBatch && arrivedNotifs.length === 0) {
         rt.commitIdleAndCursor(row.id, {}, currentFedCursor);
         rt.completeStep(false);
         return { status: 'completed', lastFedCursor: currentFedCursor, finalText: '' };
+      }
+
+      if (rt.buildStepNudge) {
+        const turnInputTokenDelta = turnStartInputTokens !== undefined
+          ? Math.max(0, stepRes.usage.inputTokens - turnStartInputTokens)
+          : 0;
+        const nudgeText = rt.buildStepNudge({
+          turnSteps,
+          toolCounts: turnToolCounts,
+          turnInputTokenDelta,
+          nudgeCount: turnNudgeCount,
+        });
+        if (nudgeText !== undefined) {
+          turnNudgeCount += 1;
+          log.withFields({
+            turnSteps,
+            toolCounts: { ...turnToolCounts },
+            turnInputTokenDelta,
+          }).log('Injected mid-turn step nudge');
+          // TODO: Generalize HostToolNotification into a discriminated HostNotification union
+          // when additional runtime-level notifications are needed.
+          const nudgeNotif: HostToolNotification = {
+            callId: `turn-nudge-${turnSteps}`,
+            toolName: 'runtime',
+            text: nudgeText,
+          };
+          if (pendingUserPrompt)
+            pendingUserPrompt = appendNotificationsToPrompt(pendingUserPrompt, [nudgeNotif]);
+          else
+            await persistToolNotifications([nudgeNotif]);
+        }
       }
 
       rt.completeStep(true);

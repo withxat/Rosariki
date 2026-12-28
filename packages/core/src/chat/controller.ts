@@ -3,7 +3,7 @@ import {
   createSerialExecutor,
   runWithOverflowRecovery,
 } from '@cahciua/agent';
-import type { Agent, AgentTurnEvent } from '@cahciua/agent';
+import type { Agent, AgentTurnEvent, TurnStepProgress } from '@cahciua/agent';
 import { estimateTextTokens } from '@cahciua/context';
 import type { ChatEvent, RunningCodeCellSummary, SubagentSummary } from '@cahciua/contracts';
 import { isDecisionEndpoint } from '@cahciua/llm';
@@ -53,6 +53,21 @@ interface DebounceState {
   readonly fireAtMs: number;
   readonly senderId?: string;
 }
+
+const buildPrimaryStepNudge = (progress: TurnStepProgress): string | undefined => {
+  if (progress.nudgeCount > 0) return undefined;
+  if ((progress.toolCounts.spawn_agent ?? 0) > 0) return undefined;
+  const execCount = progress.toolCounts.exec ?? 0;
+  const hitStepGate = progress.turnSteps >= 6 && execCount >= 4;
+  const hitTokenGate = progress.turnInputTokenDelta >= 30_000 && execCount >= 3;
+  if (!hitStepGate && !hitTokenGate) return undefined;
+  const deltaPart = progress.turnInputTokenDelta >= 1_000
+    ? `, +${Math.round(progress.turnInputTokenDelta / 1_000)}k input tokens so far`
+    : '';
+  return `Note: This turn has reached ${progress.turnSteps} steps (${execCount} exec calls${deltaPart}). If you are ready to wrap up in 1–2 steps, go ahead and finish; if substantial code reading, debugging, or multi-step investigation remains, hand off the remaining work (with your findings so far) to \`spawn_agent\` so the main chat context stays lean.`;
+};
+
+export const buildPrimaryStepNudgeForTesting = buildPrimaryStepNudge;
 
 export const createChatController = (env: ChatEnv): ChatController => {
   const { chatId, config, services, stores } = env;
@@ -585,6 +600,7 @@ export const createChatController = (env: ChatEnv): ChatController => {
           fallbackSystemPrompt: primaryCompactionSystemPrompt,
           fallbackInstruction: primaryColdCompactionPrompt,
         },
+        ...(subagents ? { buildStepNudge: buildPrimaryStepNudge } : {}),
       },
       {
         driver: primaryDriver,

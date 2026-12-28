@@ -133,6 +133,13 @@ export interface AgentCompactionConfig {
   readonly fallbackInstruction: string;
 }
 
+export interface TurnStepProgress {
+  readonly turnSteps: number;
+  readonly toolCounts: Readonly<Record<string, number>>;
+  readonly turnInputTokenDelta: number;
+  readonly nudgeCount: number;
+}
+
 /** Immutable static specification and policy for an `Agent`. */
 export interface AgentConfig {
   readonly role: AgentSessionRole;
@@ -141,6 +148,8 @@ export interface AgentConfig {
   readonly compaction: AgentCompactionConfig;
   readonly maxToolTextBytes?: number;
   readonly retry?: RetryPolicy;
+  /** Host-step (`LlmStepDriver`) mid-turn nudge hook; ignored by remote ACP turns. */
+  readonly buildStepNudge?: (progress: TurnStepProgress) => string | undefined;
 }
 
 /** Scoped runtime collaborators injected into `createAgent`. */

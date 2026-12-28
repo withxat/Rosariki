@@ -42,5 +42,6 @@ export type {
   ContextSource,
   ContextWindowSnapshot,
   RunAgentTurnOptions,
+  TurnStepProgress,
   WindowTokenEstimateContext,
 } from './types';
