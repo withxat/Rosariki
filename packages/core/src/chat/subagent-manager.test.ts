@@ -1,5 +1,6 @@
 import type {
   AgentDriver,
+  BackendRef,
   ChatEvent,
   ChatPlatform,
   HostStepResult,
@@ -52,7 +53,9 @@ interface StepContext {
 
 const createTestEnv = (options: {
   readonly onStep: (ctx: StepContext) => Promise<HostStepResult> | HostStepResult;
+  readonly onDriverCreated?: (ref: BackendRef, agentPath: string) => void;
   readonly onDriverDisposed?: (role: string) => void;
+  readonly backends?: ResolvedSubagentsConfig['backends'];
   readonly maxConcurrent?: number;
   readonly maxDepth?: number;
   readonly idleTtlMs?: number;
@@ -74,11 +77,11 @@ const createTestEnv = (options: {
     apiFormat: 'responses' as const,
   };
   const subagentsConfig: ResolvedSubagentsConfig = {
-    backend: {
+    backends: options.backends ?? [{
       kind: 'llm',
       key: 'worker',
       endpoint: workerEndpoint,
-    },
+    }],
     maxConcurrent: options.maxConcurrent ?? 5,
     maxDepth: options.maxDepth ?? 3,
     idleTtlMs: options.idleTtlMs ?? 86_400_000,
@@ -86,7 +89,7 @@ const createTestEnv = (options: {
   };
 
   const config: ResolvedChatConfig = {
-    primary: subagentsConfig.backend,
+    primary: subagentsConfig.backends[0]!,
     systemFiles: [],
     sendTypingAction: false,
     blockedUserIds: new Set(),
@@ -105,14 +108,16 @@ const createTestEnv = (options: {
     return match.agentPath;
   };
 
-  const createDriver = (_ref: unknown, ctx: { readonly role: string }): AgentDriver => {
+  const createDriver = (ref: BackendRef, ctx: { readonly role: string }): AgentDriver => {
     expect(ctx.role).not.toContain('/');
     const agentPath = resolveAgentPathForRole(ctx.role);
+    options.onDriverCreated?.(ref, agentPath);
+    const matchedBackend = subagentsConfig.backends.find(b => b.kind === ref.kind && b.key === ref.key);
     let stepNumber = 0;
     const driver: LlmStepDriver = {
       mode: 'host_step',
-      kind: 'llm:worker',
-      model: 'worker-model',
+      kind: `${ref.kind}:${ref.key}`,
+      model: matchedBackend?.endpoint.model ?? 'worker-model',
       openSession: () => {
         let chunks: string[] = [];
         return {
@@ -522,5 +527,53 @@ describe('SubagentManager tree orchestration', () => {
     const parentGen2 = env.stores.subagents.loadLive('/root/tree')!;
     expect(parentGen2.id).not.toBe(parentGen1.id);
     expect(env.stores.subagents.loadById(parentGen1.id).retiredAt).toBe(fakeNow);
+  });
+
+  it('routes spawnAgent to the selected backend tier, defaults to the first backend, and rejects unknown models', async () => {
+    const createdRefs: Array<{ readonly agentPath: string; readonly ref: BackendRef }> = [];
+    const { env, subagentsConfig, reports } = createTestEnv({
+      backends: [
+        {
+          kind: 'llm',
+          key: 'helium',
+          endpoint: { apiBaseUrl: 'https://llm.example/v1', apiKey: 'k', model: 'gemini-helium', apiFormat: 'gemini-generate-content' },
+          description: 'Fast multimodal worker',
+        },
+        {
+          kind: 'llm',
+          key: 'astra',
+          endpoint: { apiBaseUrl: 'https://llm.example/v1', apiKey: 'k', model: 'gpt-6.3-astra', apiFormat: 'responses' },
+          description: 'Deep coding worker',
+        },
+      ],
+      onDriverCreated: (ref, agentPath) => createdRefs.push({ agentPath, ref }),
+      onStep: ({ agentPath }) => ({ text: `done:${agentPath}`, toolCalls: [], usage: usageOf() }),
+    });
+
+    const mgr = createSubagentManager({
+      env,
+      config: subagentsConfig,
+      onSubagentReport: (eventId, event) => reports.push({ eventId, event }),
+    });
+    cleanups.push(() => mgr.dispose());
+
+    expect(mgr.rootCollab.backends).toEqual([
+      { key: 'helium', kind: 'llm', model: 'gemini-helium', description: 'Fast multimodal worker' },
+      { key: 'astra', kind: 'llm', model: 'gpt-6.3-astra', description: 'Deep coding worker' },
+    ]);
+
+    const bad = await mgr.rootCollab.spawnAgent({ taskName: 'bad', message: 'nope', model: 'unknown' });
+    expect('error' in bad && bad.error).toContain('Unknown subagent model "unknown"');
+
+    expect(await mgr.rootCollab.spawnAgent({ taskName: 'quick', message: 'check docs' })).toEqual({ agentPath: '/root/quick' });
+    expect(await mgr.rootCollab.spawnAgent({ taskName: 'deep', message: 'refactor core', model: 'astra' })).toEqual({ agentPath: '/root/deep' });
+    await vi.waitFor(() => expect(reports).toHaveLength(2));
+
+    expect(createdRefs).toEqual(expect.arrayContaining([
+      { agentPath: '/root/quick', ref: { kind: 'llm', key: 'helium' } },
+      { agentPath: '/root/deep', ref: { kind: 'llm', key: 'astra' } },
+    ]));
+    expect(env.stores.subagents.loadLive('/root/quick')?.configSnapshot.backendRef).toEqual({ kind: 'llm', key: 'helium' });
+    expect(env.stores.subagents.loadLive('/root/deep')?.configSnapshot.backendRef).toEqual({ kind: 'llm', key: 'astra' });
   });
 });

@@ -100,6 +100,7 @@ export interface ReplaySendGuardRecord {
 export interface ReplaySpawnedAgentRecord {
   readonly agentPath: string;
   readonly taskName: string;
+  readonly model?: string;
   readonly message: string;
   readonly timestampMs: number;
 }

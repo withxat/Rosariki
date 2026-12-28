@@ -60,7 +60,6 @@ models:
     # nano-banana-3:
     #   use: [gemini]
     #   model: "gemini-nano-banana-3"
-    #   description: "Fast, cost-effective, high literal prompt adherence (exact colors/layout), strong anime/stylized illustration and photorealistic lighting, supports up to 10 reference images, native transparent RGBA background, and stable multi-turn localized edits without drifting untouched regions. Best default for general generation, multi-reference compositing, and iterative editing."
     #
     # gpt-image-2.6-flare:
     #   apiBaseUrl: "https://api.openai.com/v1"
@@ -68,7 +67,6 @@ models:
     #   apiFormat: "openai-images"
     #   model: "gpt-image-2.6-flare"
     #   timeoutSec: 180
-    #   description: "Fast GPT-Image 2.6 variant excelling at typography, dense text rendering, structured UI/diagrams, rich atmospheric composition, and reliable native transparent RGBA stickers/cutouts. Supports explicit quality (low–max); preserves reference fidelity natively (prefer 1–2 edit turns rather than long multi-round edit chains)."
 
 # Optional ACP backends (supported for primary and subagents; probe and media
 # description always use LLM endpoints from `models`).
@@ -163,9 +161,13 @@ chats:
 
       # Optional subagents (disabled when omitted or null).
       # subagents:
-      #   # Choose either `model:` (from `models`) or `acp:` (from `acp`); defaults to `primary`.
-      #   backend:
-      #     model: "primary"
+      #   # Ordered worker backends exposed to `spawn_agent` (first is default; omit to default to `[primary]`).
+      #   # Each entry selects either `model:` (from `models`) or `acp:` (from `acp`) with an optional site-level `description`.
+      #   backends:
+      #     - model: "primary"
+      #       description: "General-purpose worker."
+      #     # - acp: "agy"
+      #     #   description: "Deep coding agent."
       #   maxConcurrent: 5
       #   maxDepth: 3
       #   idleTtlMs: 86400000
@@ -175,8 +177,12 @@ chats:
       tools:
         # Enable per chat only; automatically includes built-in spam moderation policy for Probe and Primary.
         banSpammer: false
-        # Ordered model keys exposed to `generate_image` (first is default; supports `openai-images` and `gemini-generate-content`).
-        # imageGen: ["nano-banana-3", "gpt-image-2.6-flare"]
+        # Ordered image models exposed to `generate_image` (first is default; supports `openai-images` and `gemini-generate-content`).
+        # imageGen:
+        #   - model: "nano-banana-3"
+        #     description: "Fast, cost-effective, high literal prompt adherence (exact colors/layout), strong anime/stylized illustration and photorealistic lighting, supports up to 10 reference images, native transparent RGBA background, and stable multi-turn localized edits without drifting untouched regions. Best default for general generation, multi-reference compositing, and iterative editing."
+        #   - model: "gpt-image-2.6-flare"
+        #     description: "Fast GPT-Image 2.6 variant excelling at typography, dense text rendering, structured UI/diagrams, rich atmospheric composition, and reliable native transparent RGBA stickers/cutouts. Supports explicit quality (low–max); preserves reference fidelity natively (prefer 1–2 edit turns rather than long multi-round edit chains)."
         # web:
         #   search: "tavily" # tavily | microsoft-grounding | jina | exa
         #   fetch: "jina"

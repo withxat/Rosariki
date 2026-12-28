@@ -264,6 +264,7 @@ export type {
   SpawnAgentInput,
   SpawnAgentResult,
   StopAgentResult,
+  SubagentBackendInfo,
   SubagentSummary,
 } from './subagent';
 export type { RunningCodeCellSummary } from './tasks';

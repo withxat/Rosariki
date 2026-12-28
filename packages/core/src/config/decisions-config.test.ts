@@ -84,7 +84,7 @@ describe('decisions / systemone and sendGuard config validation', () => {
     expect(() => parseConfig(badWebpSysOne)).toThrow();
   });
 
-  it('validates openai-images endpoints, model descriptions, and per-chat tools.imageGen role restrictions', () => {
+  it('validates openai-images endpoints, site-level imageGen descriptions, and role restrictions', () => {
     const raw = {
       ...baseConfig(),
       models: {
@@ -94,21 +94,22 @@ describe('decisions / systemone and sendGuard config validation', () => {
           apiKey: 'gk',
           model: 'gemini-3.1-flash-image-preview',
           apiFormat: 'gemini-generate-content',
-          description: 'Fast multi-turn image editor',
         },
         gptImg: {
           apiBaseUrl: 'https://example.test/v1',
           apiKey: 'ok',
           model: 'gpt-image-2.6',
           apiFormat: 'openai-images',
-          description: 'Strong typography & transparent cutouts',
         },
       },
       chats: {
         '-1001': {
           probe: { model: 'dec' },
           tools: {
-            imageGen: ['nano', 'gptImg', 'nano'],
+            imageGen: [
+              { model: 'nano', description: 'Fast multi-turn image editor' },
+              { model: 'gptImg', description: 'Strong typography & transparent cutouts' },
+            ],
           },
         },
       },
@@ -116,10 +117,20 @@ describe('decisions / systemone and sendGuard config validation', () => {
 
     const parsed = parseConfig(raw);
     const chat = parsed.chats.get('-1001')!;
-    expect(chat.imageGen?.map(m => [m.key, m.endpoint.apiFormat, m.endpoint.description])).toEqual([
+    expect(chat.imageGen?.map(m => [m.key, m.endpoint.apiFormat, m.description])).toEqual([
       ['nano', 'gemini-generate-content', 'Fast multi-turn image editor'],
       ['gptImg', 'openai-images', 'Strong typography & transparent cutouts'],
     ]);
+
+    // Rejects model-level description on models.entries.* (descriptions belong at site config).
+    const badModelDesc = structuredClone(raw);
+    (badModelDesc.models.nano as Record<string, unknown>).description = 'Should not live on model entry';
+    expect(() => parseConfig(badModelDesc)).toThrow();
+
+    // Rejects duplicate tools.imageGen model entries.
+    const dupImageGen = structuredClone(raw);
+    dupImageGen.chats['-1001'].tools.imageGen.push({ model: 'nano', description: 'Duplicate' });
+    expect(() => parseConfig(dupImageGen)).toThrow(/duplicate tools\.imageGen model/);
 
     // Rejects openai-images on primary, probe, sendGuard, imageToText, and stickerPacks.summaryModel.
     const badPrimary = structuredClone(raw);
@@ -143,7 +154,7 @@ describe('decisions / systemone and sendGuard config validation', () => {
 
     // Rejects non-image-gen protocols inside tools.imageGen.
     const badImageGen = structuredClone(raw);
-    badImageGen.chats['-1001'].tools.imageGen = ['primary'];
+    badImageGen.chats['-1001'].tools.imageGen = [{ model: 'primary', description: 'Wrong format' }];
     expect(() => parseConfig(badImageGen)).toThrow(/not an image generation protocol/);
   });
 });

@@ -39,6 +39,7 @@ export interface SendGuardConfig {
 export interface ResolvedImageGenModel {
   readonly key: string;
   readonly endpoint: ImageGenEndpoint;
+  readonly description?: string;
 }
 
 export interface StickerPackServiceConfig {
@@ -74,8 +75,12 @@ export type AgentBackendConfig =
   | { readonly kind: 'llm'; readonly key: string; readonly endpoint: LlmEndpoint }
   | { readonly kind: 'acp'; readonly key: string; readonly endpoint: AcpEndpoint };
 
+export type ResolvedSubagentBackend = AgentBackendConfig & {
+  readonly description?: string;
+};
+
 export interface ResolvedSubagentsConfig {
-  backend: AgentBackendConfig;
+  backends: readonly ResolvedSubagentBackend[];
   maxConcurrent: number;
   maxDepth: number;
   idleTtlMs: number;
@@ -240,7 +245,6 @@ const commonLlmEntries = {
   apiBaseUrl: nonEmptyString,
   apiKey: v.string(),
   model: nonEmptyString,
-  description: v.optional(nonEmptyString),
   timeoutSec: v.optional(v.pipe(v.number(), v.minValue(1))),
 };
 
@@ -405,19 +409,29 @@ const LinkPreviewSchema = v.optional(
   () => ({ ...DEFAULT_LINK_PREVIEW_CONFIG, rewriteRules: [] }),
 );
 
+const ImageGenEntrySchema = v.strictObject({
+  model: nonEmptyString,
+  description: v.optional(nonEmptyString),
+});
+
 const ChatToolsSchema = v.strictObject({
   banSpammer: v.optional(v.boolean(), false),
   web: v.nullish(v.strictObject({
     search: v.nullish(v.picklist(['tavily', 'microsoft-grounding', 'jina', 'exa'])),
     fetch: v.nullish(v.picklist(['jina'])),
   })),
-  imageGen: v.nullish(v.array(nonEmptyString)),
+  imageGen: v.nullish(v.array(ImageGenEntrySchema)),
 });
 
 const SubagentInternalToolNameSchema = v.picklist(SUBAGENT_INTERNAL_TOOL_NAMES);
 
+const SubagentBackendEntrySchema = v.union([
+  v.strictObject({ model: nonEmptyString, description: v.optional(nonEmptyString) }),
+  v.strictObject({ acp: nonEmptyString, description: v.optional(nonEmptyString) }),
+]);
+
 const SubagentsSchema = v.nullish(v.strictObject({
-  backend: v.optional(AgentBackendTargetSchema),
+  backends: v.optional(v.pipe(v.array(SubagentBackendEntrySchema), v.minLength(1))),
   maxConcurrent: v.optional(positiveInt, DEFAULT_SUBAGENT_MAX_CONCURRENT),
   maxDepth: v.optional(positiveInt, DEFAULT_SUBAGENT_MAX_DEPTH),
   idleTtlMs: v.optional(positiveInt, DEFAULT_SUBAGENT_IDLE_TTL_MS),
@@ -538,7 +552,6 @@ const MODEL_REPLACE_WHOLE_PATHS: readonly ReplaceWholePath[] = [
 
 const CHAT_REPLACE_WHOLE_PATHS: readonly ReplaceWholePath[] = [
   ['primary'],
-  ['subagents', 'backend'],
 ];
 
 const WEB_SEARCH_PROVIDER_KEY: Record<WebSearchConfig['provider'], keyof RawWebProviders> = {
@@ -584,14 +597,16 @@ const requireLlmModel = (
 
 const resolveImageGenModels = (
   chatId: string,
-  rawKeys: readonly string[] | null | undefined,
+  rawEntries: readonly v.InferOutput<typeof ImageGenEntrySchema>[] | null | undefined,
   models: ReadonlyMap<string, ModelEndpoint>,
 ): readonly ResolvedImageGenModel[] | undefined => {
-  if (!rawKeys || rawKeys.length === 0) return undefined;
+  if (!rawEntries || rawEntries.length === 0) return undefined;
   const resolved: ResolvedImageGenModel[] = [];
   const seen = new Set<string>();
-  for (const key of rawKeys) {
-    if (seen.has(key)) continue;
+  for (const entry of rawEntries) {
+    const key = entry.model;
+    if (seen.has(key))
+      throw new Error(`Chat ${chatId}: duplicate tools.imageGen model "${key}".`);
     seen.add(key);
     const endpoint = requireModel(models, key);
     if (!isImageGenEndpoint(endpoint)) {
@@ -599,7 +614,11 @@ const resolveImageGenModels = (
         `Chat ${chatId}: tools.imageGen model "${key}" uses "${endpoint.apiFormat}", which is not an image generation protocol (expected "openai-images" or "gemini-generate-content").`,
       );
     }
-    resolved.push({ key, endpoint });
+    resolved.push({
+      key,
+      endpoint,
+      ...(entry.description !== undefined ? { description: entry.description } : {}),
+    });
   }
   return resolved;
 };
@@ -621,16 +640,33 @@ const resolveBackendTarget = (
     : { kind: 'llm', key: target.model, endpoint: requireLlmModel(models, target.model, role) };
 
 const resolveSubagentsConfig = (
+  chatId: string,
   raw: RawConfig['chats'][string]['subagents'],
   primary: AgentBackendConfig,
   models: ReadonlyMap<string, ModelEndpoint>,
   acp: ReadonlyMap<string, AcpEndpoint>,
 ): ResolvedSubagentsConfig | undefined => {
   if (!raw) return undefined;
-  const backend = raw.backend ? resolveBackendTarget(raw.backend, models, acp, 'subagents.backend') : primary;
+  const backends: ResolvedSubagentBackend[] = [];
+  if (raw.backends) {
+    const seen = new Set<string>();
+    for (const entry of raw.backends) {
+      const target = 'acp' in entry ? { acp: entry.acp } : { model: entry.model };
+      const resolved = resolveBackendTarget(target, models, acp, 'subagents.backends');
+      if (seen.has(resolved.key))
+        throw new Error(`Chat ${chatId}: duplicate subagents.backends key "${resolved.key}".`);
+      seen.add(resolved.key);
+      backends.push({
+        ...resolved,
+        ...(entry.description !== undefined ? { description: entry.description } : {}),
+      });
+    }
+  } else {
+    backends.push(primary);
+  }
   const tools = raw.tools !== undefined ? [...new Set(raw.tools)] : [...SUBAGENT_INTERNAL_TOOL_NAMES];
   return {
-    backend,
+    backends,
     maxConcurrent: raw.maxConcurrent,
     maxDepth: raw.maxDepth,
     idleTtlMs: raw.idleTtlMs,
@@ -715,7 +751,7 @@ export const parseConfig = (
     }
 
     const webTools = resolveWebTools(chatId, chat.tools.web, parsed.web);
-    const subagents = resolveSubagentsConfig(chat.subagents, primary, models, acp);
+    const subagents = resolveSubagentsConfig(chatId, chat.subagents, primary, models, acp);
 
     const cappedRoles: string[] = [];
     const primaryMaxImages = primary.endpoint.images?.maxCount;
@@ -724,8 +760,11 @@ export const parseConfig = (
     if (sendGuard?.model.images?.maxCount !== undefined)
       cappedRoles.push(`sendGuard (images.maxCount=${sendGuard.model.images.maxCount})`);
     if (subagents) {
-      const subagentMaxImages = subagents.backend.endpoint.images?.maxCount;
-      if (subagentMaxImages !== undefined) cappedRoles.push(`subagents.backend (images.maxCount=${subagentMaxImages})`);
+      for (const backend of subagents.backends) {
+        const subagentMaxImages = backend.endpoint.images?.maxCount;
+        if (subagentMaxImages !== undefined)
+          cappedRoles.push(`subagents.backends[${backend.key}] (images.maxCount=${subagentMaxImages})`);
+      }
     }
     if (cappedRoles.length > 0 && !imageToText) {
       throw new Error(

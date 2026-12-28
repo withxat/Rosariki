@@ -1,4 +1,13 @@
+import type { BackendRef } from './records';
+
 export type AgentLiveStatus = 'running' | 'queued' | 'idle';
+
+export interface SubagentBackendInfo {
+  readonly key: string;
+  readonly kind: BackendRef['kind'];
+  readonly model?: string;
+  readonly description?: string;
+}
 
 export interface ListedAgentEntry {
   readonly agentPath: string;
@@ -21,6 +30,7 @@ export interface SubagentSummary {
 export interface SpawnAgentInput {
   readonly taskName: string;
   readonly message: string;
+  readonly model?: string;
 }
 
 export type SpawnAgentResult =
@@ -52,6 +62,7 @@ export interface AgentCollabControl {
   readonly callerPath: string;
   readonly depth: number;
   readonly maxDepth: number;
+  readonly backends: readonly SubagentBackendInfo[];
   spawnAgent: (input: SpawnAgentInput) => Promise<SpawnAgentResult>;
   messageAgent: (input: MessageAgentInput) => Promise<MessageAgentResult>;
   stopAgent: (target: string) => Promise<StopAgentResult>;

@@ -15,6 +15,7 @@ import type {
   StickerPackControl,
   StickerPackListPage,
   StickerPackSummaryEntry,
+  SubagentBackendInfo,
   UserProfileDetail,
   WindowStickerPacksSnapshot,
 } from '@cahciua/contracts';
@@ -633,7 +634,10 @@ const VALID_TASK_NAME_RE = /^[a-z0-9_]+$/;
  * Stateful mock `AgentCollabControl` recording every subagent delegation brief
  * without executing background worker LLM turns during primary-model benchmarks.
  */
-export const createReplayCollabControl = (maxDepth: number): ReplayCollabHandle => {
+export const createReplayCollabControl = (
+  maxDepth: number,
+  backends: readonly SubagentBackendInfo[] = [],
+): ReplayCollabHandle => {
   const spawnedAgents: ReplaySpawnedAgentRecord[] = [];
   const agentMessages: ReplayAgentMessageRecord[] = [];
   const agents = new Map<string, ListedAgentEntry>();
@@ -645,10 +649,22 @@ export const createReplayCollabControl = (maxDepth: number): ReplayCollabHandle 
     callerPath: '/root',
     depth: 0,
     maxDepth,
-    spawnAgent: async ({ taskName, message }) => {
+    backends,
+    spawnAgent: async ({ taskName, message, model }) => {
       const cleaned = taskName.trim();
       if (!VALID_TASK_NAME_RE.test(cleaned)) {
         return { error: `Invalid task_name "${taskName}": use lowercase letters, digits, and underscores.` };
+      }
+      let resolvedModel = model;
+      if (backends.length > 0) {
+        const matched = model !== undefined
+          ? backends.find(b => b.key === model)
+          : backends[0];
+        if (!matched) {
+          const available = backends.map(b => b.key).join(', ');
+          return { error: `Unknown subagent model "${model ?? ''}". Available models: ${available}.` };
+        }
+        resolvedModel = matched.key;
       }
       const agentPath = `/root/${cleaned}`;
       if (agents.has(agentPath)) {
@@ -658,6 +674,7 @@ export const createReplayCollabControl = (maxDepth: number): ReplayCollabHandle 
       spawnedAgents.push({
         agentPath,
         taskName: cleaned,
+        ...(resolvedModel ? { model: resolvedModel } : {}),
         message,
         timestampMs: Date.now(),
       });

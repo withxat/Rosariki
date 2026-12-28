@@ -59,7 +59,7 @@ const makeTestAppConfig = (chatId: string, dbPath: string): AppConfig => ({
     maxAnimationFrames: 5,
     tools: { banSpammer: false },
     subagents: {
-      backend: { kind: 'llm', key: 'stub', endpoint: dummyLlmEndpoint },
+      backends: [{ kind: 'llm', key: 'stub', endpoint: dummyLlmEndpoint }],
       maxConcurrent: 5,
       maxDepth: 3,
       idleTtlMs: 60_000,
@@ -336,6 +336,7 @@ describe('historical replay engine', () => {
       ]);
       expect(res.spawnedAgents).toHaveLength(1);
       expect(res.spawnedAgents[0]!.agentPath).toBe('/root/deep_check');
+      expect(res.spawnedAgents[0]!.model).toBe('stub');
       expect(res.memoryEdits).toHaveLength(1);
       expect(res.memoryEdits[0]!.content).toBe('临时回放记忆');
 

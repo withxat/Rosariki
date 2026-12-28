@@ -28,6 +28,7 @@ import type {
   SendMessageGuard,
   StickerOrAnimationAttachment,
   StickerPackControl,
+  SubagentBackendInfo,
   SubagentInternalToolName,
   ToolOutputStore,
 } from '@cahciua/contracts';
@@ -545,18 +546,72 @@ const createBanSpammerTool = (deps: PrimaryToolsDeps): ToolDefinition => ({
   },
 });
 
-const SpawnAgentSchema = v.object({
-  task_name: v.pipe(
-    v.string(),
-    v.minLength(1),
-    v.description('Task name for the new agent. Use lowercase letters, digits, and underscores.'),
-  ),
-  message: v.pipe(
-    v.string(),
-    v.minLength(1),
-    v.description('Initial plain-text task for the new agent.'),
-  ),
-});
+interface RawSpawnAgentArgs {
+  readonly task_name: string;
+  readonly message: string;
+  readonly model?: string;
+}
+
+const buildSpawnAgentSchema = (backends: readonly SubagentBackendInfo[]): v.GenericSchema => {
+  const entries: Record<string, v.GenericSchema> = {
+    task_name: v.pipe(
+      v.string(),
+      v.minLength(1),
+      v.description('Task name for the new agent. Use lowercase letters, digits, and underscores.'),
+    ),
+    message: v.pipe(
+      v.string(),
+      v.minLength(1),
+      v.description('Initial plain-text task for the new agent.'),
+    ),
+  };
+
+  if (backends.length > 1) {
+    const keys = backends.map(b => b.key) as [string, ...string[]];
+    entries.model = v.optional(v.pipe(
+      v.picklist(keys),
+      v.description(`Worker model key to use (default \`${backends[0]!.key}\`).`),
+    ));
+  }
+
+  return v.object(entries);
+};
+
+const buildSpawnAgentDescription = (collab: AgentCollabControl, remainingDepth: number): string => {
+  const lines = [
+    [
+      'Spawn a worker to handle the specified task. Its canonical path is your path followed by its task name.',
+      'Workers start with a clean context (no chat history) and report results using message_agent.',
+      `Your path is ${collab.callerPath} (remaining spawn depth: ${remainingDepth}).`,
+      ...(remainingDepth === 1
+        ? ['Spawned children reach the max depth and cannot spawn further agents.']
+        : []),
+    ].join(' '),
+  ];
+
+  if (collab.backends.length > 1) {
+    lines.push('Configured models:');
+    for (let i = 0; i < collab.backends.length; i++) {
+      const entry = collab.backends[i]!;
+      const metaParts = [
+        ...(entry.model ? [entry.model] : []),
+        ...(i === 0 ? ['default'] : []),
+      ];
+      const meta = metaParts.length > 0 ? ` (${metaParts.join(', ')})` : '';
+      lines.push(
+        entry.description
+          ? `- \`${entry.key}\`${meta}: ${entry.description}`
+          : `- \`${entry.key}\`${meta}`,
+      );
+    }
+  } else if (collab.backends.length === 1 && collab.backends[0]!.description) {
+    const entry = collab.backends[0]!;
+    const meta = entry.model ? ` (${entry.model})` : '';
+    lines.push(`Worker model: \`${entry.key}\`${meta}: ${entry.description}`);
+  }
+
+  return lines.join('\n');
+};
 
 const MessageAgentSchema = v.object({
   target: v.pipe(
@@ -592,23 +647,18 @@ const createAgentCollabTools = (collab: AgentCollabControl): ToolDefinition[] =>
   const tools: ToolDefinition[] = [];
 
   if (remainingDepth > 0) {
-    const spawnDescription = [
-      'Spawn a worker to handle the specified task. Its canonical path is your path followed by its task name.',
-      'Workers start with a clean context (no chat history) and report results using message_agent.',
-      `Your path is ${collab.callerPath} (remaining spawn depth: ${remainingDepth}).`,
-      ...(remainingDepth === 1
-        ? ['Spawned children reach the max depth and cannot spawn further agents.']
-        : []),
-    ].join(' ');
-
     tools.push({
       name: 'spawn_agent',
-      description: spawnDescription,
-      schema: SpawnAgentSchema,
+      description: buildSpawnAgentDescription(collab, remainingDepth),
+      schema: buildSpawnAgentSchema(collab.backends),
       meta: { concurrency: 'exclusive', recordEvent: true, truncateOutput: false },
       execute: async input => {
-        const { task_name, message } = input as v.InferOutput<typeof SpawnAgentSchema>;
-        const res = await collab.spawnAgent({ taskName: task_name, message });
+        const { task_name, message, model } = input as RawSpawnAgentArgs;
+        const res = await collab.spawnAgent({
+          taskName: task_name,
+          message,
+          ...(model !== undefined ? { model } : {}),
+        });
         return 'error' in res
           ? { content: JSON.stringify(res), isError: true }
           : { content: JSON.stringify({ task_name: res.agentPath }) };

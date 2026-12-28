@@ -225,7 +225,7 @@ export const replayChatMoment = async (params: ReplayMomentParams): Promise<Repl
         key: m.key,
         model: m.endpoint.model,
         protocol: m.endpoint.apiFormat,
-        ...(m.endpoint.description ? { description: m.endpoint.description } : {}),
+        ...(m.description ? { description: m.description } : {}),
       })))
     : undefined;
 
@@ -242,7 +242,15 @@ export const replayChatMoment = async (params: ReplayMomentParams): Promise<Repl
   const enableSendGuard = params.enableSendGuard ?? true;
   const hasSubagents = Boolean(chatConfig.subagents);
   const collabHandle = chatConfig.subagents
-    ? createReplayCollabControl(chatConfig.subagents.maxDepth)
+    ? createReplayCollabControl(
+        chatConfig.subagents.maxDepth,
+        chatConfig.subagents.backends.map(b => ({
+          key: b.key,
+          kind: b.kind,
+          ...(b.endpoint.model ? { model: b.endpoint.model } : {}),
+          ...(b.description ? { description: b.description } : {}),
+        })),
+      )
     : undefined;
 
   const [

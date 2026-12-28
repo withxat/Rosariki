@@ -21,7 +21,6 @@ interface BaseLlmEndpoint<F extends ModelImageFormat = ModelImageFormat> {
   apiBaseUrl: string;
   apiKey: string;
   model: string;
-  description?: string;
   images?: ModelImagesConfig<F>;
   timeoutSec?: number;
 }
@@ -104,7 +103,6 @@ export interface OpenAiImagesEndpoint {
   apiBaseUrl: string;
   apiKey: string;
   model: string;
-  description?: string;
   timeoutSec?: number;
 }
 

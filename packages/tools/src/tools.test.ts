@@ -72,6 +72,7 @@ const makeStubCollab = (overrides?: Partial<AgentCollabControl>): AgentCollabCon
   callerPath: '/root/worker',
   depth: 1,
   maxDepth: 3,
+  backends: [{ key: 'worker', kind: 'llm', model: 'worker-model' }],
   spawnAgent: async ({ taskName }) => ({ agentPath: `${overrides?.callerPath ?? '/root/worker'}/${taskName}` }),
   messageAgent: async ({ target }) => ({ target }),
   stopAgent: async target => (target === (overrides?.callerPath ?? '/root/worker') ? { ok: true, selfStop: true } : { ok: true }),
@@ -1056,6 +1057,61 @@ describe('L4 tools and codemode runtime', () => {
     });
     cleanups.push(() => saToolset.dispose());
     expect(saToolset.tools.map(t => t.name)).toEqual(['spawn_agent', 'message_agent', 'stop_agent', 'list_agents', 'exec', 'wait']);
+
+    // Single-backend spawn_agent omits `model`; multi-backend exposes `model` picklist and site descriptions.
+    const singleSpawn = toToolSchema(saToolset.tools.find(t => t.name === 'spawn_agent')!);
+    expect(singleSpawn.kind).not.toBe('freeform');
+    if (singleSpawn.kind !== 'freeform')
+      expect(Object.keys((singleSpawn.parameters as { properties: Record<string, unknown> }).properties)).not.toContain('model');
+
+    const spawnCalls: Array<{ taskName: string; message: string; model?: string }> = [];
+    const multiPart = createPrimaryToolPartition({
+      chatId: '-1001',
+      platform,
+      eventStore: stores.events,
+      toolOutputStore: stores.toolOutputs,
+      memories: stores.memories,
+      stickerPacks: makeStubStickerPacks(),
+      runtime: { shell: ['/bin/bash', '-c'], writeFile: ['tee'], readFile: ['cat'], writeFileSizeLimit: 1_000_000, readFileSizeLimit: 1_000_000 },
+      toolsConfig: { banSpammer: false },
+      maxToolTextBytes: 9_000,
+      blockedUserIds: new Set(),
+      lookupCustomEmoji: () => null,
+      lookupMediaBlob: stores.lookupMediaBlob,
+      collab: makeStubCollab({
+        callerPath: '/root',
+        depth: 0,
+        backends: [
+          { key: 'helium', kind: 'llm', model: 'gemini-helium', description: 'Fast lookup worker' },
+          { key: 'astra', kind: 'llm', model: 'gpt-6.3-astra', description: 'Deep coding worker' },
+        ],
+        spawnAgent: async input => {
+          spawnCalls.push(input);
+          return { agentPath: `/root/${input.taskName}` };
+        },
+      }),
+      logger,
+    });
+    const multiSpawnTool = multiPart.direct.find(t => t.name === 'spawn_agent')!;
+    expect(multiSpawnTool.description).toContain('`helium` (gemini-helium, default): Fast lookup worker');
+    expect(multiSpawnTool.description).toContain('`astra` (gpt-6.3-astra): Deep coding worker');
+    const multiSpawnSchema = toToolSchema(multiSpawnTool);
+    if (multiSpawnSchema.kind !== 'freeform')
+      expect(Object.keys((multiSpawnSchema.parameters as { properties: Record<string, unknown> }).properties)).toContain('model');
+
+    const multiExec = createToolExecutor({
+      tools: multiPart.direct,
+      toolOutputStore: stores.toolOutputs,
+      maxToolTextBytes: 9_000,
+      logger,
+    });
+    const spawnRes = await multiExec.execute({
+      callId: 'sp-1',
+      name: 'spawn_agent',
+      args: { task_name: 'deep_fix', message: 'Fix parser bug', model: 'astra' },
+    });
+    expect(spawnRes.isError).not.toBe(true);
+    expect(spawnCalls).toEqual([{ taskName: 'deep_fix', message: 'Fix parser bug', model: 'astra' }]);
   });
 
   it('exposes Telegram directory and self-message tools with proper primary/subagent boundaries and sendGuard on edits', async () => {

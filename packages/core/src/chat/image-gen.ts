@@ -27,11 +27,11 @@ export const createImageGenControl = (
   const log = logger.withContext('image-gen');
   const byKey = new Map(models.map(entry => [entry.key, entry]));
 
-  const modelInfos: readonly ImageGenModelInfo[] = models.map(({ key, endpoint }) => ({
+  const modelInfos: readonly ImageGenModelInfo[] = models.map(({ key, endpoint, description }) => ({
     key,
     model: endpoint.model,
     protocol: endpoint.apiFormat,
-    ...(endpoint.description ? { description: endpoint.description } : {}),
+    ...(description ? { description } : {}),
   }));
 
   const generate = async (

@@ -10,6 +10,7 @@ import type {
   SpawnAgentInput,
   SpawnAgentResult,
   StopAgentResult,
+  SubagentBackendInfo,
   SubagentRecord,
   SubagentSummary,
 } from '@cahciua/contracts';
@@ -65,6 +66,16 @@ export const createSubagentManager = (params: CreateSubagentManagerParams): Suba
   const maxMountedRunners = params.maxMountedRunnersForTesting ?? DEFAULT_MAX_MOUNTED_RUNNERS;
   const nowFn = params.now ?? Date.now;
   const log = env.logger.withContext('subagents');
+
+  if (config.backends.length === 0)
+    throw new Error('createSubagentManager requires at least one configured subagent backend.');
+  const backendByKey = new Map(config.backends.map(b => [b.key, b]));
+  const backendInfos: readonly SubagentBackendInfo[] = config.backends.map(b => ({
+    key: b.key,
+    kind: b.kind,
+    ...(b.endpoint.model ? { model: b.endpoint.model } : {}),
+    ...(b.description ? { description: b.description } : {}),
+  }));
 
   // All runtime maps are keyed by `subagents.id` (`rowId`) so retiring and re-spawning
   // the same `agentPath` never collides with an earlier generation's runner or session.
@@ -422,6 +433,7 @@ export const createSubagentManager = (params: CreateSubagentManagerParams): Suba
       callerPath,
       depth,
       maxDepth: config.maxDepth,
+      backends: backendInfos,
 
       async spawnAgent(input: SpawnAgentInput): Promise<SpawnAgentResult> {
         if (disposed || clearing)
@@ -430,6 +442,14 @@ export const createSubagentManager = (params: CreateSubagentManagerParams): Suba
 
         if (input.message.trim().length === 0)
           return { error: 'Empty message cannot be sent to a new agent.' };
+
+        const selectedBackend = input.model !== undefined
+          ? backendByKey.get(input.model)
+          : config.backends[0];
+        if (!selectedBackend) {
+          const available = config.backends.map(b => b.key).join(', ');
+          return { error: `Unknown subagent model "${input.model}". Available models: ${available}.` };
+        }
 
         const joined = joinAgentPath(callerPath, input.taskName);
         if (!joined.ok) return { error: joined.error };
@@ -446,7 +466,7 @@ export const createSubagentManager = (params: CreateSubagentManagerParams): Suba
           parentPath: callerPath,
           depth: depth + 1,
           configSnapshot: {
-            backendRef: { kind: config.backend.kind, key: config.backend.key },
+            backendRef: { kind: selectedBackend.kind, key: selectedBackend.key },
             toolNames: [...config.tools],
           },
           initialTask: input.message,
@@ -457,7 +477,7 @@ export const createSubagentManager = (params: CreateSubagentManagerParams): Suba
           agentPath: childPath,
           parentPath: callerPath,
           depth: depth + 1,
-          backend: `${config.backend.kind}:${config.backend.key}`,
+          backend: `${selectedBackend.kind}:${selectedBackend.key}`,
           task: previewForLog(input.message, 140),
         }).log('Subagent spawned');
 

@@ -40,12 +40,12 @@ describe('subagents config parsing, profile inheritance, and validation', () => 
       chats: { '-1001': { subagents: {} } },
     }).chats.get('-1001')!;
     expect(minimal.subagents).toMatchObject({
-      backend: { kind: 'llm', key: 'primary', endpoint: { model: 'gpt-5' } },
+      backends: [{ kind: 'llm', key: 'primary', endpoint: { model: 'gpt-5' } }],
       tools: [...SUBAGENT_INTERNAL_TOOL_NAMES],
     });
   });
 
-  it('resolves mixed LLM/ACP backends, maxDepth, and tool allowlists across profiles with whole-backend replacement', () => {
+  it('resolves ordered mixed LLM/ACP backends with site descriptions, maxDepth, and tool allowlists across profiles', () => {
     const config = parseConfig({
       ...baseRaw(),
       chats: {
@@ -53,7 +53,10 @@ describe('subagents config parsing, profile inheritance, and validation', () => 
           base: {
             probe: { model: 'probe' },
             subagents: {
-              backend: { acp: 'agy' },
+              backends: [
+                { model: 'fast', description: 'Fast worker' },
+                { acp: 'agy', description: 'Deep coding worker' },
+              ],
               maxConcurrent: 3,
               maxDepth: 2,
               idleTtlMs: 3_600_000,
@@ -68,7 +71,7 @@ describe('subagents config parsing, profile inheritance, and validation', () => 
           '-1002': {
             use: ['base'],
             subagents: {
-              backend: { model: 'fast' },
+              backends: [{ model: 'fast', description: 'Override worker' }],
               maxDepth: 4,
               tools: ['bash', 'query_chat_db'],
             },
@@ -82,14 +85,19 @@ describe('subagents config parsing, profile inheritance, and validation', () => 
     });
 
     const chat1 = config.chats.get('-1001')!;
-    expect(chat1.subagents!.backend).toMatchObject({ kind: 'acp', key: 'agy', endpoint: { name: 'agy', model: 'claude-sonnet-4-6' } });
+    expect(chat1.subagents!.backends).toMatchObject([
+      { kind: 'llm', key: 'fast', endpoint: { model: 'gpt-5-mini' }, description: 'Fast worker' },
+      { kind: 'acp', key: 'agy', endpoint: { name: 'agy', model: 'claude-sonnet-4-6' }, description: 'Deep coding worker' },
+    ]);
     expect(chat1.subagents!.maxConcurrent).toBe(3);
     expect(chat1.subagents!.maxDepth).toBe(2);
     expect(chat1.subagents!.idleTtlMs).toBe(3_600_000);
     expect(chat1.subagents!.tools).toEqual(['web_search', 'web_fetch']);
 
     const chat2 = config.chats.get('-1002')!;
-    expect(chat2.subagents!.backend).toMatchObject({ kind: 'llm', key: 'fast', endpoint: { model: 'gpt-5-mini' } });
+    expect(chat2.subagents!.backends).toMatchObject([
+      { kind: 'llm', key: 'fast', endpoint: { model: 'gpt-5-mini' }, description: 'Override worker' },
+    ]);
     expect(chat2.subagents!.maxConcurrent).toBe(3);
     expect(chat2.subagents!.maxDepth).toBe(4);
     expect(chat2.subagents!.idleTtlMs).toBe(3_600_000);
@@ -98,7 +106,7 @@ describe('subagents config parsing, profile inheritance, and validation', () => 
     expect(config.chats.get('-1003')!.subagents).toBeUndefined();
   });
 
-  it('rejects disallowed tools, unknown subagents keys, and non-positive limits', () => {
+  it('rejects disallowed tools, removed backend key, empty or duplicate backends, and non-positive limits', () => {
     expect(() => parseConfig({
       ...baseRaw(),
       chats: { '-1001': { subagents: { tools: ['send_message'] } } },
@@ -113,9 +121,30 @@ describe('subagents config parsing, profile inheritance, and validation', () => 
       ...baseRaw(),
       chats: { '-1001': { subagents: { maxSteps: 8 } } },
     })).toThrow();
+
+    expect(() => parseConfig({
+      ...baseRaw(),
+      chats: { '-1001': { subagents: { backend: { model: 'fast' } } } },
+    })).toThrow();
+
+    expect(() => parseConfig({
+      ...baseRaw(),
+      chats: { '-1001': { subagents: { backends: [] } } },
+    })).toThrow();
+
+    expect(() => parseConfig({
+      ...baseRaw(),
+      chats: {
+        '-1001': {
+          subagents: {
+            backends: [{ model: 'fast' }, { model: 'fast', description: 'dup' }],
+          },
+        },
+      },
+    })).toThrow(/duplicate subagents\.backends key/);
   });
 
-  it('requires imageToText when subagents.backend sets images.maxCount', () => {
+  it('requires imageToText when any entry in subagents.backends sets images.maxCount', () => {
     const raw = baseRaw();
     const withCappedSubagent = {
       ...raw,
@@ -125,7 +154,7 @@ describe('subagents config parsing, profile inheritance, and validation', () => 
       },
       chats: {
         '-1001': {
-          subagents: { backend: { model: 'fast' } },
+          subagents: { backends: [{ model: 'primary' }, { model: 'fast' }] },
         },
       },
     };
@@ -136,11 +165,11 @@ describe('subagents config parsing, profile inheritance, and validation', () => 
       chats: {
         '-1001': {
           imageToText: { model: 'primary' },
-          subagents: { backend: { model: 'fast' } },
+          subagents: { backends: [{ model: 'primary' }, { model: 'fast' }] },
         },
       },
     });
-    expect(valid.chats.get('-1001')?.subagents?.backend).toMatchObject({
+    expect(valid.chats.get('-1001')?.subagents?.backends[1]).toMatchObject({
       kind: 'llm',
       key: 'fast',
       endpoint: { images: { maxCount: 2 } },
