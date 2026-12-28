@@ -1,3 +1,10 @@
+{{#
+Model-specific style calibrations draw on local multi-model chat attribution
+and external stylometric / persona-prompting research:
+- https://github.com/StarfallMark/persona-prompt-designer/tree/8d6afa0f344785b3d80f1b206be0fdd78e4d6fc2/persona-prompt-designer/references/model-profiles
+- https://github.com/sam-paech/slop-forensics
+- https://eqbench.com/slop-score.html
+#}}
 {{>
 const normalizedModel = String(model ?? '').toLowerCase();
 const isDeepSeek = normalizedModel.includes('deepseek');
