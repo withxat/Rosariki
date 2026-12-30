@@ -43,7 +43,7 @@ const encodeThumbnailWebp = async (
   buffer: Buffer,
   width: number,
   height: number,
-  options: { maxPixels?: number; maxEdge?: number },
+  options: { maxPixels?: number; maxEdge?: number; background?: sharp.Color },
 ): Promise<ThumbnailResult> => {
   const maxPixels = options.maxPixels ?? THUMBNAIL_MAX_PIXELS;
   const longEdge = Math.max(width, height);
@@ -55,6 +55,7 @@ const encodeThumbnailWebp = async (
   try {
     const webp = await sharp(buffer)
       .resize(maxLongEdge, maxLongEdge, { fit: 'inside', withoutEnlargement: true })
+      .flatten(options.background !== undefined && { background: options.background })
       .webp({ quality: 80 })
       .toBuffer();
     return { data: webp, thumbnailWebp: webp.toString('base64'), width, height };
@@ -66,7 +67,7 @@ const encodeThumbnailWebp = async (
 
 export const generateThumbnail = async (
   buffer: Buffer,
-  options: { maxPixels?: number; maxEdge?: number } = {},
+  options: { maxPixels?: number; maxEdge?: number; background?: sharp.Color } = {},
 ): Promise<ThumbnailResult> => {
   const { width, height } = await readRasterDimensions(buffer, 'thumbnail source');
   return await encodeThumbnailWebp(buffer, width, height, options);
@@ -97,7 +98,8 @@ export const stitchFrameStrip = async (
 
   const frameMaxEdge = options.frameMaxEdge ?? DEFAULT_STRIP_FRAME_EDGE;
   if (frames.length === 1)
-    return await generateThumbnail(frames[0]!, { maxEdge: frameMaxEdge });
+    // Models render transparency as black, which hides dark text and line art.
+    return await generateThumbnail(frames[0]!, { maxEdge: frameMaxEdge, background: STRIP_FRAME_BG });
 
   const { width: origWidth, height: origHeight } = await readRasterDimensions(frames[0]!, 'animation frame');
 
