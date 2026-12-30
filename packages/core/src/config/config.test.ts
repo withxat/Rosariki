@@ -43,7 +43,7 @@ describe('config schema, profile expansion, and single-pass resolution', () => {
     writeFileSync(configPath, stringify(baseConfig()));
     const loaded = loadConfig();
 
-    expect(loaded.telegram.contactsPath).toBeUndefined();
+    expect(loaded.telegram?.contactsPath).toBeUndefined();
     expect([...loaded.chats.keys()]).toEqual(['-1001']);
     const chat = loaded.chats.get('-1001')!;
     expect(chat.primary).toMatchObject({ kind: 'llm', key: 'primary', endpoint: { model: 'gpt-5', apiFormat: 'responses' } });
@@ -93,7 +93,7 @@ describe('config schema, profile expansion, and single-pass resolution', () => {
     });
     expect([...withOperators.chats.get('-1001')!.operatorUserIds]).toEqual(['751414718', '10001']);
     expect([...withOperators.chats.get('-1002')!.operatorUserIds]).toEqual(['20002']);
-    expect(example.telegram.apiId).toBe(42);
+    expect(example.telegram?.apiId).toBe(42);
     expect(example.chats.has('-1000000000000')).toBe(true);
   });
 
@@ -132,9 +132,9 @@ describe('config schema, profile expansion, and single-pass resolution', () => {
       vi.stubEnv('TEST_CAHCIUA_OVERRIDE', 'from-shell');
       const loaded = loadConfig();
 
-      expect(loaded.models.get('primary')?.apiKey).toBe('from-dotenv');
-      expect(loaded.telegram.botToken).toBe('from-shell');
-      expect(loaded.telegram.apiId).toBe(98765);
+      expect(loaded.models.get('primary')).toMatchObject({ apiKey: 'from-dotenv' });
+      expect(loaded.telegram?.botToken).toBe('from-shell');
+      expect(loaded.telegram?.apiId).toBe(98765);
       expect(loaded.chats.get('-1001')?.tools.webFetch).toEqual({
         provider: 'jina',
         apiKey: 'fallback-jina',
@@ -366,7 +366,7 @@ describe('config schema, profile expansion, and single-pass resolution', () => {
     expect(parseConfig({
       ...baseConfig(),
       telegram: { ...baseConfig().telegram, contactsPath: contactsFile },
-    }).telegram.contactsPath).toBe(contactsFile);
+    }).telegram?.contactsPath).toBe(contactsFile);
     expect(() => parseConfig({
       ...baseConfig(),
       telegram: { ...baseConfig().telegram, contactsPath: '' },
@@ -469,5 +469,16 @@ describe('config schema, profile expansion, and single-pass resolution', () => {
       apiFormat: 'anthropic-messages',
       thinking: { type: 'adaptive' },
     });
+  });
+
+  it('selects exactly one chat platform and rejects moderation on Slack', () => {
+    const { telegram, ...rest } = baseConfig();
+    const slack = { botToken: 'xoxb-1', appToken: 'xapp-1' };
+    const loaded = parseConfig({ ...rest, slack });
+    expect(loaded.slack).toEqual(slack);
+    expect(loaded.telegram).toBeUndefined();
+    expect(() => parseConfig({ ...rest, slack, telegram })).toThrow('not both');
+    expect(() => parseConfig(rest)).toThrow('is required');
+    expect(() => parseConfig({ ...rest, slack, chats: { C1: { tools: { banSpammer: true } } } })).toThrow('banSpammer');
   });
 });

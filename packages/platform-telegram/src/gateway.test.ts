@@ -91,6 +91,13 @@ const createMemoryPlatformStore = (): {
       }
       return top;
     },
+    loadReplyToMessageId: (chatId, messageId) => {
+      const original = events.find(row =>
+        row.event.chatId === chatId
+        && row.event.payload.type === 'message'
+        && row.event.payload.messageId === messageId);
+      return original?.event.payload.type === 'message' ? original.event.payload.replyToMessageId : undefined;
+    },
     loadLatestEventContent: (chatId, messageId) => {
       const latest = events.findLast(row =>
         row.event.chatId === chatId
@@ -1506,7 +1513,7 @@ describe('createTelegramGateway', () => {
       emoji: '🐱',
     };
 
-    const sent = await gateway.sendSticker(chatId, {
+    const sent = await gateway.sendSticker!(chatId, {
       kind: 'message',
       sourceMessageId: '123',
       attachment: stickerAttachment,
@@ -1535,7 +1542,7 @@ describe('createTelegramGateway', () => {
       duration: 3,
       documentId: '888001',
     };
-    const sentAnim = await gateway.sendSticker(chatId, {
+    const sentAnim = await gateway.sendSticker!(chatId, {
       kind: 'message',
       sourceMessageId: '124',
       attachment: animationAttachment,

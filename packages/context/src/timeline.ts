@@ -193,6 +193,16 @@ export const reduceChatEvents = (
       }, inSlice, true);
       break;
 
+    case 'schedule_triggered':
+      pushStatic({
+        ...base,
+        kind: 'schedule_triggered',
+        scheduleId: payload.scheduleId,
+        ...(payload.name ? { name: payload.name } : {}),
+        instruction: payload.instruction,
+      }, inSlice, true);
+      break;
+
     case 'tool_call':
       pushStatic({
         ...base,

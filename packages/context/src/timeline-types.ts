@@ -155,6 +155,12 @@ export type TimelineItem =
     readonly outputId?: number;
   })
   | (TimelineBase & {
+    readonly kind: 'schedule_triggered';
+    readonly scheduleId: number;
+    readonly name?: string;
+    readonly instruction: string;
+  })
+  | (TimelineBase & {
     readonly kind: 'agent_message';
     readonly fromAgentPath: string;
     readonly messageType: AgentMessageType;

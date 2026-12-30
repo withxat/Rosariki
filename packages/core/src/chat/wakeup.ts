@@ -4,7 +4,7 @@ import type { ChatEvent, ChatMessagePayload } from '@cahciua/contracts';
 /**
  * Wakeup routing policy for inbound chat events:
  *
- * - `direct_primary`: wakes Primary directly without invoking Probe (`task_completed`, `agent_message`).
+ * - `direct_primary`: wakes Primary directly without invoking Probe (`task_completed`, `agent_message`, `schedule_triggered`).
  * - `probe`: schedules debounced Probe evaluation (external `message`, `edit`, and live `chat_profile` updates from non-blocked external actors).
  * - `silent`: persisted into context without waking Probe or Primary (`delete`, `service`, `reaction`, sync `chat_profile`, `message_enrich`, self-sent echoes, blocked-user events, `tool_call`).
  */
@@ -26,6 +26,7 @@ export const classifyEventWakeup = (
   switch (payload.type) {
   case 'task_completed':
   case 'agent_message':
+  case 'schedule_triggered':
     return 'direct_primary';
 
   case 'message':
@@ -56,16 +57,16 @@ export const classifyEventWakeup = (
 const escapeRegExp = (value: string): string =>
   value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Checks whether a message or edit explicitly mentions the bot via `tg://user?id=` link or `@username` text. */
+/** Checks whether a message or edit explicitly mentions the bot via a platform `<scheme>://user?id=` link or `@username` text. */
 export const messageMentionsBot = (
   payload: Pick<ChatMessagePayload, 'content' | 'plainText'>,
   botUserId: string,
   botUsername?: string,
 ): boolean => {
-  const mentionHref = `tg://user?id=${botUserId}`;
+  const mentionHrefs = [`tg://user?id=${botUserId}`, `slack://user?id=${botUserId}`];
   let mentioned = false;
   walkRichText(payload.content, node => {
-    if (node.type === 'link' && node.href === mentionHref) {
+    if (node.type === 'link' && mentionHrefs.includes(node.href)) {
       mentioned = true;
       return 'stop';
     }

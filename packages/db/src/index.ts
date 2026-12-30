@@ -51,6 +51,8 @@ export type {
   HistoricalWindowSnapshot,
 } from './replay-queries';
 export { createPlatformStore } from './platform-store';
+export { createScheduledTaskStore } from './scheduled-tasks';
+export type { ScheduledTaskStore } from './scheduled-tasks';
 export {
   createStickerPackStore,
   toStickerPackSummaryEntry,

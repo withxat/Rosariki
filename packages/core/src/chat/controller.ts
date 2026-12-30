@@ -67,11 +67,15 @@ export const buildPrimaryStepNudge = (progress: TurnStepProgress): string | unde
   return `Note: This turn has reached ${progress.turnSteps} steps (${execCount} exec calls${deltaPart}). If you are ready to wrap up in 1–2 steps, go ahead and finish; if substantial code reading, debugging, or multi-step investigation remains, hand off the remaining work (with your findings so far) to \`spawn_agent\` so the main chat context stays lean.`;
 };
 
+/** Inlined into the system prompt; `list_emoji` covers the rest. */
+const MAX_PROMPT_CUSTOM_EMOJI = 400;
+
 export const createChatController = (env: ChatEnv): ChatController => {
   const { chatId, config, services, stores } = env;
   const log = env.logger.withContext('chat');
   const wakeupPolicy = {
-    botUserId: services.platform.botUserId,
+    // Resolved lazily: Slack learns its user ID only in `platform.start()`.
+    get botUserId() { return services.platform.botUserId; },
     blockedUserIds: config.blockedUserIds,
   };
 
@@ -309,8 +313,8 @@ export const createChatController = (env: ChatEnv): ChatController => {
           await runPrimaryTurn(
             {
               kind: 'probe',
-              ...(probeRes.encourageSticker ? { encourageSticker: true } : {}),
-              ...(probeRes.encourageEcho ? { encourageEcho: true } : {}),
+              ...(probeRes.encourageSticker && services.platform.sendSticker ? { encourageSticker: true } : {}),
+              ...(probeRes.encourageEcho && services.platform.forwardMessages ? { encourageEcho: true } : {}),
             },
             signal,
           );
@@ -456,6 +460,16 @@ export const createChatController = (env: ChatEnv): ChatController => {
     armDebounce(debounce.firstMs, desiredFireAt, debounce.senderId);
   };
 
+  const loadCustomEmojiNames = async (): Promise<readonly string[]> => {
+    if (!services.platform.listEmoji) return [];
+    try {
+      return (await services.platform.listEmoji({ limit: MAX_PROMPT_CUSTOM_EMOJI })).names;
+    } catch (error) {
+      log.withError(error).warn('Custom emoji list is unavailable; omitting it from the system prompt');
+      return [];
+    }
+  };
+
   const rehydrateOnStart = async (): Promise<void> => {
     if (started || disposed) return;
 
@@ -466,6 +480,7 @@ export const createChatController = (env: ChatEnv): ChatController => {
 
     // All static prompt invariants (model, botUsername) are now finalized.
     primaryModel = primaryDriver.model;
+    const customEmojiNames = await loadCustomEmojiNames();
     const [
       primarySystemPrompt,
       renderedProbeSystemPrompt,
@@ -481,6 +496,7 @@ export const createChatController = (env: ChatEnv): ChatController => {
         botUsername: services.platform.botUsername,
         systemFiles: config.systemFiles,
         hasSubagents: Boolean(subagents),
+        customEmojiNames,
         hasModeration: config.tools.banSpammer,
       }),
       renderProbeSystemPrompt({
@@ -559,6 +575,7 @@ export const createChatController = (env: ChatEnv): ChatController => {
       logger: env.logger,
       ...(subagents ? { collab: subagents.rootCollab } : {}),
       ...(sendGuardController ? { sendGuard: sendGuardController.guard } : {}),
+      ...(env.schedules ? { schedules: env.schedules } : {}),
       kvStore: stores.codemodeStore('primary'),
       onNotify: ({ cellId, callId, text }) => {
         if (disposed) return;

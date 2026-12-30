@@ -281,6 +281,17 @@ const ModelEndpointSchema = v.variant('apiFormat', [
     enablePromptCacheKey: v.optional(v.boolean()),
   }),
   v.strictObject({
+    apiFormat: v.literal('openai-codex-responses'),
+    model: nonEmptyString,
+    apiBaseUrl: v.optional(nonEmptyString),
+    /** Codex CLI auth file (defaults to `$CODEX_HOME/auth.json`, then `~/.codex/auth.json`). */
+    authPath: v.optional(nonEmptyString),
+    timeoutSec: v.optional(v.pipe(v.number(), v.minValue(1))),
+    images: v.optional(LlmImagesSchema),
+    reasoning: v.optional(OpenAiResponsesReasoningSchema),
+    enablePromptCacheKey: v.optional(v.boolean()),
+  }),
+  v.strictObject({
     ...commonLlmEntries,
     apiFormat: v.literal('anthropic-messages'),
     images: v.optional(LlmImagesSchema),
@@ -492,7 +503,7 @@ const RawConfigSchema = v.strictObject({
   models: v.record(nonEmptyString, ModelEndpointSchema),
   acp: v.optional(v.record(nonEmptyString, AcpEndpointSchema), () => ({})),
   web: WebProvidersSchema,
-  telegram: v.strictObject({
+  telegram: v.optional(v.strictObject({
     botToken: v.string(),
     apiId: integerOrNumericString,
     apiHash: v.string(),
@@ -502,7 +513,13 @@ const RawConfigSchema = v.strictObject({
     botSessionPath: v.optional(nonEmptyString),
     /** Override the Telegram contacts export JSON path (defaults to CONTACTS_PATH or contacts.json). */
     contactsPath: v.optional(nonEmptyString),
-  }),
+  })),
+  slack: v.optional(v.strictObject({
+    /** Bot token (`xoxb-…`). */
+    botToken: nonEmptyString,
+    /** App-level token (`xapp-…`) with `connections:write` for Socket Mode. */
+    appToken: nonEmptyString,
+  })),
   database: v.optional(v.strictObject({
     path: v.optional(nonEmptyString, './data/cahciua.db'),
   }), () => ({ path: './data/cahciua.db' })),
@@ -515,7 +532,13 @@ const RawConfigSchema = v.strictObject({
 type RawConfig = v.InferOutput<typeof RawConfigSchema>;
 type RawWebProviders = RawConfig['web'];
 
-export type TelegramConfig = RawConfig['telegram'];
+export type TelegramConfig = NonNullable<RawConfig['telegram']>;
+export type SlackConfig = NonNullable<RawConfig['slack']>;
+
+/** One process serves exactly one platform. */
+export type PlatformConfig =
+  | { telegram: TelegramConfig; slack?: undefined }
+  | { slack: SlackConfig; telegram?: undefined };
 
 export interface ResolvedChatConfig {
   primary: AgentBackendConfig;
@@ -535,16 +558,23 @@ export interface ResolvedChatConfig {
   tools: ChatToolsConfig;
 }
 
-export interface AppConfig {
+export type AppConfig = PlatformConfig & {
   models: ReadonlyMap<string, ModelEndpoint>;
   acp: ReadonlyMap<string, AcpEndpoint>;
-  telegram: TelegramConfig;
   database: RawConfig['database'];
   runtime: RuntimeConfig;
   memory: MemoryLimits;
   stickerPacks: StickerPackServiceConfig;
   chats: ReadonlyMap<string, ResolvedChatConfig>;
-}
+};
+
+const resolvePlatform = ({ telegram, slack }: RawConfig): PlatformConfig => {
+  if (telegram && slack)
+    throw new Error('Configure either `telegram` or `slack`, not both: one process serves one platform.');
+  if (slack) return { slack };
+  if (telegram) return { telegram };
+  throw new Error('Configure a chat platform: `telegram` or `slack` is required.');
+};
 
 const MODEL_REPLACE_WHOLE_PATHS: readonly ReplaceWholePath[] = [
   ['thinking'],
@@ -716,6 +746,7 @@ export const parseConfig = (
 
   const prepared = substituteEnv(expanded, env);
   const parsed = v.parse(RawConfigSchema, prepared);
+  const platform = resolvePlatform(parsed);
   const models = new Map<string, ModelEndpoint>(Object.entries(parsed.models));
   const acp = new Map<string, AcpEndpoint>(
     Object.entries(parsed.acp).map(([name, endpoint]) => [name, { name, ...endpoint }]),
@@ -723,6 +754,8 @@ export const parseConfig = (
 
   const chats = new Map<string, ResolvedChatConfig>();
   for (const [chatId, chat] of Object.entries(parsed.chats)) {
+    if (chat.tools.banSpammer && platform.slack)
+      throw new Error(`Chat ${chatId}: tools.banSpammer is not supported on Slack.`);
     const primary = resolveBackendTarget(chat.primary, models, acp, 'primary');
 
     const probeModel = (() => {
@@ -814,7 +847,7 @@ export const parseConfig = (
   return {
     models,
     acp,
-    telegram: parsed.telegram,
+    ...platform,
     database: parsed.database,
     runtime: parsed.runtime,
     memory: parsed.memory,

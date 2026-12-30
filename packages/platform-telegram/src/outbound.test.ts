@@ -49,6 +49,7 @@ describe('createTelegramOutbound editOwnMessage & deleteOwnMessage', () => {
     }),
     loadKnownChatIds: vi.fn(() => []),
     loadTopMessageId: vi.fn(() => undefined),
+    loadReplyToMessageId: vi.fn(() => undefined),
     loadLatestEventContent: vi.fn(() => undefined),
     loadForwardSource: vi.fn(() => undefined),
     loadMessageLinkPreviews: vi.fn(() => undefined),

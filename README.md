@@ -5,7 +5,7 @@
 
 Cahciua is an event-driven, agentic IM chatbot that uses a fast, low-cost probe
 model to decide when to act, then chats and works autonomously. It connects to
-Telegram via both a bot and a userbot account.
+Telegram via both a bot and a userbot account, or to Slack via Socket Mode.
 
 Cahciua is the originator of the [Edelweiss](https://github.com/chiyuki0325/Edelweiss) family.
 
@@ -18,12 +18,15 @@ pnpm install
 cp config.example.yaml config.yaml
 ```
 
-Fill in `config.yaml` and `.env`, authorize the userbot session, and start the bot:
+Fill in `config.yaml` and `.env` with either a `telegram` or a `slack` section, then
+start the bot. Telegram also needs an authorized userbot session (`pnpm login`):
 
 ```bash
-pnpm login
 pnpm start
 ```
+
+For Slack, create an app with Socket Mode enabled and the scopes and events listed in
+`config.example.yaml`, invite it to the channels, and use their IDs as `chats` keys.
 
 Set `CONFIG_PATH` to use an alternate config file. Existing v2 SQLite databases
 can be migrated losslessly with `pnpm db:migrate-v3 <old.db> <new.db>`.

@@ -46,7 +46,7 @@ export interface TelegramOutboundDeps {
 
 export interface TelegramOutbound {
   readonly sendMessage: ChatPlatform['sendMessage'];
-  readonly sendSticker: ChatPlatform['sendSticker'];
+  readonly sendSticker: NonNullable<ChatPlatform['sendSticker']>;
   readonly editOwnMessage: NonNullable<ChatPlatform['editOwnMessage']>;
   readonly deleteOwnMessage: NonNullable<ChatPlatform['deleteOwnMessage']>;
   readonly forwardMessages: NonNullable<ChatPlatform['forwardMessages']>;
@@ -213,7 +213,7 @@ export const createTelegramOutbound = (deps: TelegramOutboundDeps): TelegramOutb
     return { messageId: String(first.messageId), date: first.date };
   };
 
-  const sendSticker: ChatPlatform['sendSticker'] = async (chatId, sticker, replyToMessageId, caption) => {
+  const sendSticker: TelegramOutbound['sendSticker'] = async (chatId, sticker, replyToMessageId, caption) => {
     const replyToNum = replyToMessageId !== undefined ? parseTelegramMessageId(replyToMessageId) : undefined;
     if (sticker.kind === 'pack') {
       const mimeType = sticker.sticker.format === 'animated'

@@ -1,5 +1,6 @@
 import { retryProviderCall } from '@cahciua/agent';
 import type {
+  ChatPlatform,
   DecisionAnswer,
   OutgoingSendDraft,
   RunningCodeCellSummary,
@@ -39,11 +40,15 @@ export const parseSendGuardJsonResponse = (
   };
 };
 
-const stripCodeBlocks = (html: string): string => html
-  .replace(/<pre(?:\s[^>]*)?>[\s\S]*?<\/pre>/gi, ' ')
-  .replace(/<code(?:\s[^>]*)?>[\s\S]*?<\/code>/gi, ' ');
+type TextFormat = NonNullable<ChatPlatform['textFormat']>;
 
-const INTERNAL_LEAK_TAG_RE = /<\/?(?:in-reply-to|candidate-outgoing-message|chat-profile|user-profile|sticker-packs?|link-preview-added|reaction-updated|message-edited|message-deleted|thinking|thought|tool_call|function_call)\b/i;
+const stripCodeBlocks = (text: string, format: TextFormat): string => format === 'markdown'
+  ? text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]+`/g, ' ')
+  : text
+      .replace(/<pre(?:\s[^>]*)?>[\s\S]*?<\/pre>/gi, ' ')
+      .replace(/<code(?:\s[^>]*)?>[\s\S]*?<\/code>/gi, ' ');
+
+const INTERNAL_LEAK_TAG_RE = /<\/?(?:in-reply-to|schedule-triggered|candidate-outgoing-message|chat-profile|user-profile|sticker-packs?|link-preview-added|reaction-updated|message-edited|message-deleted|thinking|thought|tool_call|function_call)\b/i;
 const INTERNAL_PROTOCOL_RE = /\[Tool Call:|\bHEARTBEAT_OK\b/i;
 const RAW_SEND_JSON_RE = /^\s*\{\s*"(?:text|reply_to|still_working|attachments|sticker|sticker_file_id)"\s*:/;
 const QUOTED_LITERAL_NEWLINE_RE = /[`"'「『【(]\s*\\n\s*[`"'」』】)]/g;
@@ -60,9 +65,10 @@ const LOCAL_SANDBOX_PATH_RE = /(?:^|[\s(`"'：:])\/root\/[^\s<>"'`）)），。]
  */
 export const checkSendGuardDeterministic = (
   draft: OutgoingSendDraft,
+  format: TextFormat = 'html',
 ): SendMessageGuardVerdict | null => {
   const { text } = draft;
-  const prose = stripCodeBlocks(text);
+  const prose = stripCodeBlocks(text, format);
   const issues: string[] = [];
   const hints: string[] = [];
 
@@ -72,7 +78,7 @@ export const checkSendGuardDeterministic = (
     || RAW_SEND_JSON_RE.test(text)
   ) {
     issues.push('leaked internal XML/protocol/JSON syntax');
-    hints.push('Remove leaked prompt tags, heartbeat/tool markers, or raw JSON wrapper and write plain Telegram HTML.');
+    hints.push(`Remove leaked prompt tags, heartbeat/tool markers, or raw JSON wrapper and write plain ${format === 'markdown' ? 'Markdown' : 'Telegram HTML'}.`);
   }
 
   const proseWithoutQuotedNewlines = prose.replace(QUOTED_LITERAL_NEWLINE_RE, ' ');
@@ -81,11 +87,11 @@ export const checkSendGuardDeterministic = (
     hints.push('Replace literal `\\n` with real line breaks.');
   }
 
-  if (
+  if (format === 'html' && (
     RAW_MARKDOWN_FENCE_RE.test(prose)
     || RAW_MARKDOWN_HEADING_RE.test(prose)
     || RAW_MARKDOWN_BOLD_RE.test(prose)
-  ) {
+  )) {
     issues.push('raw Markdown syntax');
     hints.push('Convert Markdown (`**bold**`, `# heading`, triple-backtick fences) to Telegram HTML (`<b>`, `<pre>`).');
   }
@@ -246,7 +252,7 @@ export const createSendMessageGuard = (
       return { allow: true };
     }
 
-    const deterministicVerdict = checkSendGuardDeterministic(draft);
+    const deterministicVerdict = checkSendGuardDeterministic(draft, env.services.platform.textFormat);
     if (deterministicVerdict && !deterministicVerdict.allow) {
       rejectionsThisTurn++;
       log.withFields({

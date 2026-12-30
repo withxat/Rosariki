@@ -56,6 +56,21 @@ models:
       # thinking: { type: "adaptive" }
       # effort: "high"
 
+    # ChatGPT-subscription model through the Codex CLI login. Run `codex login` on this machine first.
+    # codex:
+    #   apiFormat: "openai-codex-responses"
+    #   model: "gpt-5.4-codex"
+    #   # apiBaseUrl: "https://chatgpt.com/backend-api/codex"
+    #   # authPath: "/home/me/.codex/auth.json" # default: $CODEX_HOME/auth.json, then ~/.codex/auth.json
+
+    # `openai-chat` and `responses` send `exec` as an OpenAI `custom` tool. For a provider that only
+    # accepts `function` tools (such as Xiaomi MiMo), use its Anthropic-compatible endpoint for `primary`:
+    # mimo:
+    #   apiFormat: "anthropic-messages"
+    #   apiBaseUrl: "https://token-plan-cn.xiaomimimo.com/anthropic"
+    #   apiKey: "${MIMO_API_KEY}"
+    #   model: "mimo-v2.5-pro"
+
     # Optional image generation / editing models referenced by per-chat `tools.imageGen`:
     # nano-banana-3:
     #   use: [gemini]
@@ -89,12 +104,23 @@ web:
   jina: { apiKey: "${JINA_API_KEY:-}" }
   exa: { apiKey: "${EXA_API_KEY:-}" }
 
+# Configure exactly one platform: `telegram` or `slack`.
 telegram:
   botToken: "${TELEGRAM_BOT_TOKEN}"
   apiId: "${TELEGRAM_API_ID}"
   apiHash: "${TELEGRAM_API_HASH}"
   # Session file paths (run `pnpm login` once to authorize the userbot)
   # userbotSessionPath: "data/session"
+
+# Slack app in Socket Mode.
+# App-level token scope: connections:write
+# Bot scopes: app_mentions:read, canvases:read, channels:history, channels:read, chat:write, emoji:read,
+#   files:read, files:write, groups:history, groups:read, reactions:read, reactions:write,
+#   users.profile:read, users:read
+# Bot events: app_mention, emoji_changed, message.channels, message.groups, reaction_added, reaction_removed
+# slack:
+#   botToken: "${SLACK_BOT_TOKEN}" # xoxb-…
+#   appToken: "${SLACK_APP_TOKEN}" # xapp-…
 
 database:
   path: "./data/cahciua.db"
@@ -191,7 +217,10 @@ chats:
     # Replace with a Telegram chat ID to enable chat session processing.
     "-1000000000000":
       use: [default]
-    # To enable spam moderation for a specific group:
+    # On Slack, use the channel ID instead:
+    # "C0123456789":
+    #   use: [default]
+    # To enable spam moderation for a specific group (Telegram only):
     # "-1001234567890":
     #   use: [default]
     #   tools: { banSpammer: true }

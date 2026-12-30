@@ -113,6 +113,8 @@ export const extractEventFtsText = (payload: ChatEventPayload): string => {
     }
     return parts.join('\n');
   }
+  case 'schedule_triggered':
+    return [payload.name, payload.instruction].filter(Boolean).join('\n');
   case 'agent_message':
     return [payload.fromAgentPath, payload.content].filter(Boolean).join('\n');
   case 'sticker_pack_updated': {

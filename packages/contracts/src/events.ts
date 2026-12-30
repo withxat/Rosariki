@@ -385,6 +385,14 @@ export interface AgentMessagePayload<T extends AgentMessageType = AgentMessageTy
   content: string;
 }
 
+/** Fired scheduled task: `instruction` states the intent, and Primary composes the actual message. */
+export interface ScheduleTriggeredPayload {
+  type: 'schedule_triggered';
+  scheduleId: number;
+  name?: string;
+  instruction: string;
+}
+
 export type StickerPackUpdatedPayload =
   | {
     type: 'sticker_pack_updated';
@@ -432,6 +440,7 @@ export type ChatEventPayload =
   | TaskCompletedPayload
   | ToolCallPayload
   | AgentMessagePayload<Exclude<AgentMessageType, 'task'>>
+  | ScheduleTriggeredPayload
   | StickerPackUpdatedPayload;
 
 export type ChatEventType = ChatEventPayload['type'];

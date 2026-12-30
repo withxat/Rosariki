@@ -8,6 +8,7 @@ import type {
   MemoryLimits,
   PreviewImageDownloader,
   RuntimeConfig,
+  ScheduleControl,
 } from '@cahciua/contracts';
 import type { ChatStores } from '@cahciua/db';
 import type { Logger } from '@guiiai/logg';
@@ -40,5 +41,6 @@ export interface ChatEnv {
   readonly stores: ChatStores;
   readonly describeImage?: ImageDescriber;
   readonly imageGen?: ImageGenControl;
+  readonly schedules?: ScheduleControl;
   readonly logger: Logger;
 }

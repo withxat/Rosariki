@@ -28,7 +28,7 @@ const workspaceDepConfigs: Linter.Config[] = [
             {
               packageDir: [pkgDir],
               devDependencies: false,
-              optionalDependencies: false,
+              optionalDependencies: true,
               peerDependencies: false,
               includeTypes: true,
             },
@@ -43,7 +43,7 @@ const workspaceDepConfigs: Linter.Config[] = [
             {
               packageDir: [pkgDir, rootDir],
               devDependencies: true,
-              optionalDependencies: false,
+              optionalDependencies: true,
               peerDependencies: false,
               includeTypes: true,
             },
@@ -60,7 +60,7 @@ const workspaceDepConfigs: Linter.Config[] = [
         {
           packageDir: [rootDir],
           devDependencies: true,
-          optionalDependencies: false,
+          optionalDependencies: true,
           peerDependencies: false,
           includeTypes: true,
         },

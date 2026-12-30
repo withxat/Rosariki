@@ -132,12 +132,12 @@ const GetUserProfileSchema = v.object({
   user_id: v.optional(v.pipe(
     v.string(),
     v.minLength(1),
-    v.description('Numeric Telegram user ID. Provide exactly one of `user_id` or `username`.'),
+    v.description('User ID (`uid` in the chatlog). Provide exactly one of `user_id` or `username`.'),
   )),
   username: v.optional(v.pipe(
     v.string(),
     v.minLength(1),
-    v.description('Telegram `@username` or bare username (resolves any reachable Telegram user). Provide exactly one of `user_id` or `username`.'),
+    v.description('`@username` or bare username (resolves any reachable user). Provide exactly one of `user_id` or `username`.'),
   )),
   max_photos: v.optional(v.pipe(
     v.number(),
@@ -150,7 +150,7 @@ const GetUserProfileSchema = v.object({
 
 export const createGetUserProfileTool = (deps: ChatOpsDeps): ToolDefinition => ({
   name: 'get_user_profile',
-  description: 'Inspect any reachable Telegram user profile by `user_id` or `@username`, including bio, last-seen presence, current and historical avatar `file_id`s usable with `read_image`, and membership in the current chat.',
+  description: 'Inspect any reachable user profile by `user_id` or `@username`, including bio, last-seen presence, current and historical avatar `file_id`s usable with `read_image`, and membership in the current chat.',
   schema: GetUserProfileSchema,
   meta: { concurrency: 'parallel', recordEvent: true, truncateOutput: true },
   execute: async input => {
@@ -165,8 +165,8 @@ export const createGetUserProfileTool = (deps: ChatOpsDeps): ToolDefinition => (
     const hasUsername = normalizedUsername !== undefined && normalizedUsername.length > 0;
     if (hasUserId === hasUsername)
       return { content: JSON.stringify({ error: 'Provide exactly one of `user_id` or `username`.' }) };
-    if (hasUserId && !/^\d+$/.test(normalizedUserId))
-      return { content: JSON.stringify({ error: `Invalid user_id "${normalizedUserId}". Expected digits only.` }) };
+    if (hasUserId && !/^[A-Za-z0-9]+$/.test(normalizedUserId))
+      return { content: JSON.stringify({ error: `Invalid user_id "${normalizedUserId}". Expected letters and digits only.` }) };
 
     const query = hasUserId
       ? { userId: normalizedUserId }
@@ -182,7 +182,7 @@ export const createGetUserProfileTool = (deps: ChatOpsDeps): ToolDefinition => (
           found: false,
           error: hasUserId
             ? `User ${normalizedUserId} could not be resolved.`
-            : `No Telegram user found for "@${normalizedUsername}".`,
+            : `No user found for "@${normalizedUsername}".`,
         }),
       };
     }
@@ -322,7 +322,7 @@ const EditOwnMessageSchema = v.object({
   text: v.pipe(
     v.string(),
     v.minLength(1),
-    v.description('Updated HTML-formatted message text or media caption (same HTML rules as `send_message`).'),
+    v.description('Updated message text or media caption (same formatting rules as `send_message`).'),
   ),
 });
 
@@ -408,5 +408,102 @@ export const createDeleteOwnMessageTool = (deps: ChatOpsDeps): ToolDefinition =>
     }
 
     return { content: JSON.stringify({ ok: true, message_id: result.messageId }) };
+  },
+});
+
+const ReadThreadSchema = v.object({
+  message_id: v.pipe(v.string(), v.minLength(1), v.description('Thread root message ID, or any message inside the thread.')),
+  limit: v.optional(v.pipe(
+    v.number(),
+    v.integer(),
+    v.minValue(1),
+    v.maxValue(200),
+    v.description('Maximum messages to return, including the root (default 50, max 200).'),
+  )),
+});
+
+export const createReadThreadTool = (deps: ChatOpsDeps): ToolDefinition => ({
+  name: 'read_thread',
+  description: 'Read a message thread in the current chat live from the platform, including replies missing from your chatlog.',
+  schema: ReadThreadSchema,
+  meta: { concurrency: 'parallel', recordEvent: true, truncateOutput: true },
+  execute: async input => {
+    const readThread = deps.platform.readThread;
+    if (!readThread)
+      return { content: JSON.stringify({ error: 'Current platform does not support threads.' }) };
+    const { message_id, limit } = input as v.InferOutput<typeof ReadThreadSchema>;
+    const messages = await readThread(deps.chatId, message_id, limit);
+    return {
+      content: JSON.stringify({
+        messages: messages.map(message => ({
+          message_id: message.messageId,
+          sent_at: formatIsoSec(message.dateSec),
+          ...(message.senderId ? { sender_id: message.senderId } : {}),
+          ...(message.senderName ? { sender: message.senderName } : {}),
+          text: message.text,
+        })),
+      }),
+    };
+  },
+});
+
+const ListEmojiSchema = v.object({
+  query: v.optional(v.pipe(v.string(), v.minLength(1), v.description('Name substring to search for.'))),
+  limit: v.optional(v.pipe(
+    v.number(),
+    v.integer(),
+    v.minValue(1),
+    v.maxValue(1000),
+    v.description('Maximum names to return (default 200, max 1000).'),
+  )),
+});
+
+export const createListEmojiTool = (deps: ChatOpsDeps): ToolDefinition => ({
+  name: 'list_emoji',
+  description: 'List or search workspace custom emoji names, usable in `react` and as `:name:` in message text.',
+  schema: ListEmojiSchema,
+  meta: { concurrency: 'parallel', recordEvent: true, truncateOutput: true },
+  execute: async input => {
+    const listEmoji = deps.platform.listEmoji;
+    if (!listEmoji)
+      return { content: JSON.stringify({ error: 'Current platform does not support listing emoji.' }) };
+    const result = await listEmoji(input as v.InferOutput<typeof ListEmojiSchema>);
+    return {
+      content: JSON.stringify({
+        total_count: result.totalCount,
+        truncated: result.truncated,
+        names: result.names,
+        aliases: result.aliases,
+      }),
+    };
+  },
+});
+
+const ReadCanvasSchema = v.object({
+  canvas_id: v.pipe(v.string(), v.minLength(1), v.description('Canvas file ID, such as `F0123456789`.')),
+  contains_text: v.optional(v.pipe(v.string(), v.minLength(1), v.description('Only return sections containing this text.'))),
+  section_types: v.optional(v.pipe(
+    v.array(v.picklist(['any_header', 'h1', 'h2', 'h3'])),
+    v.minLength(1),
+    v.maxLength(3),
+    v.description('Section types to look up (default `["any_header"]`).'),
+  )),
+});
+
+export const createReadCanvasTool = (deps: ChatOpsDeps): ToolDefinition => ({
+  name: 'read_canvas',
+  description: 'Look up sections in a canvas by canvas ID. `get_chat_info` reports the ID of the channel canvas.',
+  schema: ReadCanvasSchema,
+  meta: { concurrency: 'parallel', recordEvent: true, truncateOutput: true },
+  execute: async input => {
+    const readCanvas = deps.platform.readCanvas;
+    if (!readCanvas)
+      return { content: JSON.stringify({ error: 'Current platform does not support canvases.' }) };
+    const { canvas_id, contains_text, section_types } = input as v.InferOutput<typeof ReadCanvasSchema>;
+    const sections = await readCanvas(canvas_id, {
+      ...(contains_text !== undefined ? { containsText: contains_text } : {}),
+      ...(section_types !== undefined ? { sectionTypes: section_types } : {}),
+    });
+    return { content: JSON.stringify({ sections }) };
   },
 });

@@ -198,6 +198,12 @@ export const measureChatEventTokenCosts = (
       text.ascii += 50;
       break;
 
+    case 'schedule_triggered':
+      addTextCounts(text, p.instruction);
+      if (p.name) addTextCounts(text, p.name);
+      text.ascii += 85;
+      break;
+
     case 'service':
     case 'delete':
     case 'sticker_pack_updated':

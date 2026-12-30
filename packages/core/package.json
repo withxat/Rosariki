@@ -21,10 +21,12 @@
     "@cahciua/link-preview": "workspace:*",
     "@cahciua/llm": "workspace:*",
     "@cahciua/media": "workspace:*",
+    "@cahciua/platform-slack": "workspace:^",
     "@cahciua/platform-telegram": "workspace:*",
     "@cahciua/prompts": "workspace:*",
     "@cahciua/tools": "workspace:*",
     "@guiiai/logg": "^1.2.11",
+    "chinese-days": "^2.0.0",
     "p-limit": "^7.3.3",
     "valibot": "^1.6.0",
     "yaml": "^2.8.2"

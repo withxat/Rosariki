@@ -12,14 +12,15 @@ import { resolveContactsPath, runTelegramImportContacts } from '@cahciua/platfor
 
 initLogger(LogLevel.Log, Format.Pretty);
 const logger = useGlobalLogger('import-contacts');
-const config = loadConfig();
-const contactsPath = resolveContactsPath(process.argv[2] ?? config.telegram.contactsPath);
+const { telegram } = loadConfig();
+if (!telegram) throw new Error('This script requires a `telegram` section in the config.');
+const contactsPath = resolveContactsPath(process.argv[2] ?? telegram.contactsPath);
 
 runTelegramImportContacts({
   contactsPath,
-  apiId: config.telegram.apiId,
-  apiHash: config.telegram.apiHash,
-  sessionPaths: config.telegram,
+  apiId: telegram.apiId,
+  apiHash: telegram.apiHash,
+  sessionPaths: telegram,
   logger,
 }).catch(err => {
   logger.withError(err).error('Fatal error');

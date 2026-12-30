@@ -33,6 +33,8 @@ export interface PrimarySystemPromptParams {
   readonly systemFiles: readonly SystemPromptFile[];
   readonly hasSubagents: boolean;
   readonly hasModeration?: boolean;
+  /** Workspace custom emoji names listed inline on platforms that address emoji by name. */
+  readonly customEmojiNames?: readonly string[];
 }
 
 export type PrimaryTurnTrigger =
@@ -257,6 +259,7 @@ const renderChatSystemPrompt = async (params: {
   readonly systemFiles: readonly SystemPromptFile[];
   readonly hasSubagents: boolean;
   readonly hasModeration?: boolean;
+  readonly customEmojiNames?: readonly string[];
 }): Promise<string> => {
   const moderationPrompt = params.hasModeration
     ? await renderSpamModerationPrompt({
@@ -281,6 +284,7 @@ const renderChatSystemPrompt = async (params: {
     ...templateData,
     systemFiles,
     hasSubagents: params.hasSubagents,
+    customEmojiNames: params.customEmojiNames ?? [],
     moderationPrompt,
   });
 };

@@ -4,6 +4,7 @@ import type {
   ChatEventPayload,
   ChatEventType,
   ProbeDecisionKind,
+  ScheduleRecurrence,
   SessionBackendKind,
   StickerPackSticker,
   SubagentConfigSnapshot,
@@ -304,4 +305,19 @@ export const codemodeStore = sqliteTable('codemode_store', {
 }, table => [
   uniqueIndex('codemode_store_scope_key_idx').on(table.chatId, table.scopeKey, table.key),
   index('codemode_store_lru_idx').on(table.chatId, table.scopeKey, table.lastAccessedAt, table.id),
+]);
+
+/** Per-chat recurring or one-shot tasks polled by `@cahciua/core` and fired as `schedule_triggered` events. */
+export const scheduledTasks = sqliteTable('scheduled_tasks', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  chatId: text('chat_id').notNull(),
+  name: text('name'),
+  instruction: text('instruction').notNull(),
+  recurrence: text('recurrence', { mode: 'json' }).notNull().$type<ScheduleRecurrence>(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  /** Local date in the task's timezone of the last firing; prevents a second firing on the same day. */
+  lastFiredLocalDate: text('last_fired_local_date'),
+  createdAt: integer('created_at').notNull(),
+}, table => [
+  index('scheduled_tasks_chat_enabled_idx').on(table.chatId, table.enabled),
 ]);

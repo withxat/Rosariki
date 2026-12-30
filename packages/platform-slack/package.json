@@ -1,0 +1,24 @@
+{
+  "name": "@cahciua/platform-slack",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@cahciua/contracts": "workspace:*",
+    "@guiiai/logg": "^1.2.11",
+    "@slack/bolt": "^4.7.3",
+    "@slack/web-api": "^7.16.0",
+    "autocorrect-node": "^2.14.0",
+    "p-limit": "^7.3.3",
+    "slackify-markdown": "^5.0.0"
+  }
+}

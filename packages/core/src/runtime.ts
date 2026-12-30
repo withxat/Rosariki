@@ -1,9 +1,10 @@
 import { createAcpDriver, createAcpRuntime } from '@cahciua/acp';
-import type { AgentDriver, BackendRef } from '@cahciua/contracts';
+import type { AgentDriver, BackendRef, ChatPlatform } from '@cahciua/contracts';
 import {
   createChatStores,
   createDatabase,
   createPlatformStore,
+  createScheduledTaskStore,
   createStickerPackStore,
   loadAvatar,
   loadCustomEmoji,
@@ -21,6 +22,7 @@ import { callLlm, createLlmDriver, isDecisionEndpoint, isImageGenOnlyEndpoint } 
 import type { LlmEndpoint } from '@cahciua/llm';
 import { createMediaDescriber } from '@cahciua/media';
 import type { ChatMediaPolicy, VisionModelCaller } from '@cahciua/media';
+import { createSlackApp, createSlackGateway } from '@cahciua/platform-slack';
 import {
   createTelegramClients,
   createTelegramGateway,
@@ -35,7 +37,7 @@ import { createChatController } from './chat/controller';
 import type { ChatController } from './chat/controller';
 import { createImageGenControl } from './chat/image-gen';
 import { loadConfig } from './config/config';
-import type { AppConfig } from './config/config';
+import type { AppConfig, TelegramConfig } from './config/config';
 import { createScopedFieldLogger, formatChatLabel, useLogger } from './config/logger';
 import type { ChatEnv, DriverScope, RuntimeServices } from './env';
 import { createAvatarEnricher } from './inbound/avatar-stage';
@@ -44,6 +46,7 @@ import {
   createLinkPreviewEnrichStage,
   createMediaEnrichStage,
 } from './inbound/enrichment-pipeline';
+import { createScheduleManager } from './schedule/manager';
 import { createStickerPackService } from './sticker-packs';
 
 /**
@@ -63,21 +66,6 @@ export const createChatRuntime = (config: AppConfig, logger: Logger): ChatRuntim
   warmChatFts(db, [...config.chats.keys()], logger);
 
   const acp = createAcpRuntime({ logger });
-
-  const userbotSession = loadUserbotSession({
-    ...(config.telegram.userbotSessionPath ? { userbotSessionPath: config.telegram.userbotSessionPath } : {}),
-  });
-  const botSessionPath = resolveBotSessionPath({
-    ...(config.telegram.botSessionPath ? { botSessionPath: config.telegram.botSessionPath } : {}),
-  });
-
-  const clients = createTelegramClients({
-    apiId: config.telegram.apiId,
-    apiHash: config.telegram.apiHash,
-    botToken: config.telegram.botToken,
-    userbotSession,
-    botSessionPath,
-  }, logger);
 
   const mediaPolicies = new Map<string, ChatMediaPolicy>();
   const linkPreviewConfigs = new Map<string, LinkPreviewConfig>();
@@ -116,7 +104,8 @@ export const createChatRuntime = (config: AppConfig, logger: Logger): ChatRuntim
     persistDescription: record => persistMediaDescription(db, record),
     lookupCustomEmoji: id => loadCustomEmoji(db, id),
     persistCustomEmoji: record => persistCustomEmoji(db, record),
-    getCustomEmojiInfo: ids => clients.bot.getCustomEmojiInfo(ids),
+    // Only platforms implementing this lookup emit `custom_emoji` nodes.
+    getCustomEmojiInfo: ids => platform.getCustomEmojiInfo!(ids),
     logger,
   });
 
@@ -143,16 +132,38 @@ export const createChatRuntime = (config: AppConfig, logger: Logger): ChatRuntim
       : async () => null,
   });
 
-  const platform = createTelegramGateway({
-    clients,
+  const platformDeps = {
     store: createPlatformStore(db),
     enricher,
     readFile: createWorkspaceFileReader(config.runtime),
     configuredChatIds: new Set(config.chats.keys()),
-    moderationEnabledChatIds,
-    contacts: { ...(config.telegram.contactsPath ? { path: config.telegram.contactsPath } : {}) },
     logger,
+  };
+
+  const createTelegramPlatform = (telegram: TelegramConfig): ChatPlatform => createTelegramGateway({
+    ...platformDeps,
+    clients: createTelegramClients({
+      apiId: telegram.apiId,
+      apiHash: telegram.apiHash,
+      botToken: telegram.botToken,
+      userbotSession: loadUserbotSession({
+        ...(telegram.userbotSessionPath ? { userbotSessionPath: telegram.userbotSessionPath } : {}),
+      }),
+      botSessionPath: resolveBotSessionPath({
+        ...(telegram.botSessionPath ? { botSessionPath: telegram.botSessionPath } : {}),
+      }),
+    }, logger),
+    moderationEnabledChatIds,
+    contacts: { ...(telegram.contactsPath ? { path: telegram.contactsPath } : {}) },
   });
+
+  const platform: ChatPlatform = config.slack
+    ? createSlackGateway({
+        ...platformDeps,
+        app: createSlackApp(config.slack),
+        botToken: config.slack.botToken,
+      })
+    : createTelegramPlatform(config.telegram);
 
   const createDriver = (ref: BackendRef, scope: DriverScope): AgentDriver => {
     if (ref.kind === 'llm') {
@@ -187,6 +198,16 @@ export const createChatRuntime = (config: AppConfig, logger: Logger): ChatRuntim
     logger,
   });
 
+  const schedules = createScheduleManager({
+    store: createScheduledTaskStore(db),
+    chatIds: [...config.chats.keys()],
+    emitEvent: event => {
+      const { id } = chatStoresByChatId.get(event.chatId)!.events.persistEvent(event);
+      controllers.get(event.chatId)?.handleEvent(id, event);
+    },
+    logger,
+  });
+
   const services: RuntimeServices = {
     platform,
     runtime: config.runtime,
@@ -208,6 +229,7 @@ export const createChatRuntime = (config: AppConfig, logger: Logger): ChatRuntim
     }));
     const env: ChatEnv = {
       chatId,
+      schedules: schedules.controlFor(chatId),
       config: chatCfg,
       services,
       stores,
@@ -264,6 +286,8 @@ export const createChatRuntime = (config: AppConfig, logger: Logger): ChatRuntim
     stickerPacks.startPolling();
 
     await Promise.all([...controllers.values()].map(controller => controller.rehydrateOnStart()));
+    if (stopped) return;
+    schedules.start();
 
     log.withFields({ chats: controllers.size }).log('Cahciua runtime started');
   };
@@ -283,6 +307,7 @@ export const createChatRuntime = (config: AppConfig, logger: Logger): ChatRuntim
       }
     };
 
+    await runStep('schedules.stop', () => schedules.stop());
     await runStep('stickerPacks.stop', () => stickerPacks.stop());
     await runStep('platform.stop', () => platform.stop());
     await runStep('avatarEnricher.stop', () => avatarEnricher.stop());

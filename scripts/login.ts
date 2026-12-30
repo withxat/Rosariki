@@ -5,12 +5,13 @@ import { runTelegramLogin } from '@cahciua/platform-telegram';
 
 initLogger(LogLevel.Log, Format.Pretty);
 const logger = useGlobalLogger('login');
-const config = loadConfig();
+const { telegram } = loadConfig();
+if (!telegram) throw new Error('This script requires a `telegram` section in the config.');
 
 runTelegramLogin({
-  apiId: config.telegram.apiId,
-  apiHash: config.telegram.apiHash,
-  sessionPaths: config.telegram,
+  apiId: telegram.apiId,
+  apiHash: telegram.apiHash,
+  sessionPaths: telegram,
   logger,
 }).catch(error => {
   logger.withError(error).error('Login failed');

@@ -24,6 +24,7 @@ import type {
   OutgoingSendDraft,
   PreviewImageDownloader,
   RuntimeConfig,
+  ScheduleControl,
   SendMessageAttachment,
   SendMessageGuard,
   StickerOrAnimationAttachment,
@@ -43,6 +44,9 @@ import {
   createGetChatInfoTool,
   createGetUserProfileTool,
   createListChatMembersTool,
+  createListEmojiTool,
+  createReadCanvasTool,
+  createReadThreadTool,
 } from './chat-ops';
 import { createCodemodeToolset } from './codemode-adapter';
 import type { CodemodeToolset } from './codemode-adapter';
@@ -57,6 +61,7 @@ import {
 import { createEditMemoryTool } from './memory';
 import { createQueryChatDbTool } from './query-chat-db';
 import { createWorkspaceFileReader } from './runtime-file';
+import { createScheduleTools } from './schedules';
 import { createStickerPackTools } from './sticker-packs';
 import { createWebFetchTool, createWebSearchTool } from './web';
 
@@ -85,6 +90,7 @@ export interface PrimaryToolsDeps extends SharedToolsDeps {
   readonly memoryLimits?: MemoryLimits;
   readonly stickerPacks: StickerPackControl;
   readonly collab?: AgentCollabControl;
+  readonly schedules?: ScheduleControl;
   readonly sendGuard?: SendMessageGuard;
 }
 
@@ -144,7 +150,7 @@ const createReadToolOutputTool = (deps: SharedToolsDeps): ToolDefinition => ({
   },
 });
 
-const SendMessageSchema = v.object({
+const sendMessageEntries = {
   text: v.optional(v.pipe(v.string(), v.description('HTML-formatted message text or media caption.'))),
   reply_to: v.optional(v.pipe(v.string(), v.description('Message ID to reply to.'))),
   still_working: v.optional(v.pipe(v.boolean(), v.description('Set true if you have more foreground work to do after sending; false/omitted ends the turn.'))),
@@ -154,13 +160,26 @@ const SendMessageSchema = v.object({
     file_id: v.optional(v.pipe(v.string(), v.minLength(1), v.description('Context `file-id` such as `generated:<id>` (mutually exclusive with `path`).'))),
     file_name: v.optional(v.string()),
   }))),
+};
+
+const SendMessageSchema = v.object({
+  ...sendMessageEntries,
   sticker: v.optional(v.pipe(
     v.string(),
     v.description('Sticker or animation to send: pack item (`sticker:<pack_id>:<index>`), in-chat sticker/animation (`<messageId>:<index>`), or any image `file-id` (e.g. `generated:<id>`) or workspace image path (ideal when making or editing a sticker image — auto-converted to a standalone 512px WebP sticker with transparency preserved).'),
   )),
 });
 
+/** Schema for platforms that take Markdown, thread replies, and have no stickers. */
+const MarkdownSendMessageSchema = v.object({
+  ...sendMessageEntries,
+  text: v.optional(v.pipe(v.string(), v.description('Markdown-formatted message text, or the comment posted with the attachments.'))),
+  reply_to: v.optional(v.pipe(v.string(), v.description('Message ID whose thread the reply goes into; omit to post at the top level of the channel.'))),
+});
+
 const createSendMessageTool = (deps: PrimaryToolsDeps): ToolDefinition => {
+  const { sendSticker } = deps.platform;
+  const usesMarkdown = deps.platform.textFormat === 'markdown';
   const readWorkspaceFile = createWorkspaceFileReader(deps.runtime);
 
   const checkSendGuard = async (
@@ -183,12 +202,13 @@ const createSendMessageTool = (deps: PrimaryToolsDeps): ToolDefinition => {
   };
 
   const sendConvertedSticker = async (
+    send: NonNullable<ChatPlatform['sendSticker']>,
     sourceBuffer: Buffer,
     replyTo: string | undefined,
     stillWorking: boolean | undefined,
   ) => {
     const prepared = await prepareTelegramStickerWebp(sourceBuffer);
-    const sent = await deps.platform.sendSticker(
+    const sent = await send(
       deps.chatId,
       {
         kind: 'upload',
@@ -206,8 +226,10 @@ const createSendMessageTool = (deps: PrimaryToolsDeps): ToolDefinition => {
 
   return {
     name: 'send_message',
-    description: 'Send a message to the current chat, optionally with file/generated-image `attachments` or a `sticker` (pack item `sticker:<pack_id>:<index>`, in-chat sticker/animation `<messageId>:<index>`, or any image `file-id` / workspace image path auto-converted to a standalone WebP sticker).',
-    schema: SendMessageSchema,
+    description: usesMarkdown
+      ? 'Send a message to the current chat, optionally with file/generated-image `attachments`.'
+      : 'Send a message to the current chat, optionally with file/generated-image `attachments` or a `sticker` (pack item `sticker:<pack_id>:<index>`, in-chat sticker/animation `<messageId>:<index>`, or any image `file-id` / workspace image path auto-converted to a standalone WebP sticker).',
+    schema: usesMarkdown ? MarkdownSendMessageSchema : SendMessageSchema,
     meta: { concurrency: 'exclusive', recordEvent: false, truncateOutput: false },
     execute: async (input, ctx) => {
       const { text, reply_to, still_working, attachments, sticker } = input as v.InferOutput<typeof SendMessageSchema>;
@@ -224,7 +246,7 @@ const createSendMessageTool = (deps: PrimaryToolsDeps): ToolDefinition => {
       const hasAttachments = (attachments?.length ?? 0) > 0;
       const stickerTarget = sticker !== undefined && sticker !== '' ? sticker : undefined;
 
-      if (stickerTarget !== undefined) {
+      if (stickerTarget !== undefined && sendSticker) {
         if (hasAttachments)
           return { content: JSON.stringify({ error: 'Cannot combine `sticker` with `attachments`.' }), turnControl: 'continue' };
         const ref = parseFileRef(stickerTarget);
@@ -233,7 +255,7 @@ const createSendMessageTool = (deps: PrimaryToolsDeps): ToolDefinition => {
             return { content: JSON.stringify({ error: 'Stickers do not support captions; send text separately.' }), turnControl: 'continue' };
 
           const resolved = await deps.stickerPacks.resolvePackSticker(ref.packId, ref.index, ctx.signal);
-          const sent = await deps.platform.sendSticker(
+          const sent = await sendSticker(
             deps.chatId,
             { kind: 'pack', ...resolved },
             replyTo,
@@ -270,7 +292,7 @@ const createSendMessageTool = (deps: PrimaryToolsDeps): ToolDefinition => {
               if (blocked) return blocked;
             }
 
-            const sent = await deps.platform.sendSticker(
+            const sent = await sendSticker(
               deps.chatId,
               { kind: 'message', sourceMessageId: ref.messageId, attachmentIndex: ref.index, attachment: att },
               replyTo,
@@ -288,7 +310,7 @@ const createSendMessageTool = (deps: PrimaryToolsDeps): ToolDefinition => {
             return { content: JSON.stringify({ error: 'Stickers do not support captions; send text separately.' }), turnControl: 'continue' };
           const downloaded = await downloadByFileId(deps, stickerTarget, ctx.signal);
           const staticBuf = await extractStaticImageBuffer(downloaded, ctx.signal);
-          return await sendConvertedSticker(staticBuf, replyTo, still_working);
+          return await sendConvertedSticker(sendSticker, staticBuf, replyTo, still_working);
         }
 
         if (hasText)
@@ -297,7 +319,7 @@ const createSendMessageTool = (deps: PrimaryToolsDeps): ToolDefinition => {
         const sourceBuffer = ref !== null
           ? await extractStaticImageBuffer(await downloadByFileId(deps, stickerTarget, ctx.signal), ctx.signal)
           : await readWorkspaceFile(stickerTarget, ctx.signal);
-        return await sendConvertedSticker(sourceBuffer, replyTo, still_working);
+        return await sendConvertedSticker(sendSticker, sourceBuffer, replyTo, still_working);
       }
 
       if (!hasText && !hasAttachments)
@@ -370,9 +392,11 @@ const createSendMessageTool = (deps: PrimaryToolsDeps): ToolDefinition => {
   };
 };
 
-const ReactSchema = v.object({
+const createReactSchema = (platform: ChatPlatform) => v.object({
   message_id: v.pipe(v.string(), v.minLength(1), v.description('Target message ID.')),
-  emoji: v.optional(v.pipe(v.string(), v.description('Unicode emoji reaction to set, or omit/empty to remove reaction.'))),
+  emoji: v.optional(v.pipe(v.string(), v.description(platform.listEmoji
+    ? 'Emoji name to add, such as `:eyes:` or a workspace custom emoji; omit/empty to remove your reactions.'
+    : 'Unicode emoji reaction to set, or omit/empty to remove reaction.'))),
   still_working: v.optional(v.pipe(v.boolean(), v.description('Set true if continuing foreground work after reacting; false/omitted ends the turn.'))),
 });
 
@@ -446,14 +470,16 @@ const createForwardMessagesTool = (deps: PrimaryToolsDeps): ToolDefinition => ({
 const createReactTool = (deps: PrimaryToolsDeps): ToolDefinition => ({
   name: 'react',
   description: 'Attach or remove an emoji reaction on a message.',
-  schema: ReactSchema,
+  schema: createReactSchema(deps.platform),
   meta: { concurrency: 'parallel', recordEvent: true, truncateOutput: false },
   execute: async input => {
-    const { message_id, emoji, still_working } = input as v.InferOutput<typeof ReactSchema>;
+    const { message_id, emoji, still_working } = input as v.InferOutput<ReturnType<typeof createReactSchema>>;
     if (!deps.eventStore.messageExists(message_id))
       return { content: JSON.stringify({ error: `Unknown message_id "${message_id}" in this chat.` }), turnControl: 'continue' };
     const normalizedEmoji = emoji && emoji.trim().length > 0 ? emoji.trim() : undefined;
-    await deps.platform.setMessageReaction(deps.chatId, message_id, normalizedEmoji);
+    const outcome = await deps.platform.setMessageReaction(deps.chatId, message_id, normalizedEmoji);
+    if (outcome)
+      return { content: JSON.stringify({ ok: false, skipped: true, reason: outcome.skippedReason }), turnControl: 'continue' };
     return {
       content: JSON.stringify({ ok: true, message_id, emoji: normalizedEmoji ?? null }),
       turnControl: still_working ? 'continue' : 'yield',
@@ -757,13 +783,20 @@ export const createPrimaryToolPartition = (deps: PrimaryToolsDeps): ToolPartitio
 
   const nested: ToolDefinition[] = [
     createEditMemoryTool(deps),
-    ...createStickerPackTools(deps.stickerPacks),
+    ...(deps.platform.sendSticker ? createStickerPackTools(deps.stickerPacks) : []),
+    ...(deps.schedules ? createScheduleTools(deps.schedules) : []),
     ...buildSharedToolMap(deps).values(),
   ];
   if (deps.platform.editOwnMessage)
     nested.push(createEditOwnMessageTool(deps));
   if (deps.platform.deleteOwnMessage)
     nested.push(createDeleteOwnMessageTool(deps));
+  if (deps.platform.readThread)
+    nested.push(createReadThreadTool(deps));
+  if (deps.platform.listEmoji)
+    nested.push(createListEmojiTool(deps));
+  if (deps.platform.readCanvas)
+    nested.push(createReadCanvasTool(deps));
 
   return { direct, nested };
 };

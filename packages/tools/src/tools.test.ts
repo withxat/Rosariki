@@ -9,6 +9,7 @@ import type {
   ForwardMessagesResult,
   ImageGenControl,
   ImageGenRequest,
+  ScheduledTask,
   SendMessageAttachment,
   SendStickerTarget,
   StickerPackControl,
@@ -1573,6 +1574,76 @@ describe('L4 tools and codemode runtime', () => {
     expect(cmRes.isError).toBeFalsy();
     expect(cmRes.content.some(p => p.kind === 'image' && p.mimeType === 'image/webp')).toBe(true);
     expect(cmRes.content.filter(p => p.kind === 'text').map(p => p.text).join('')).toContain('"file_id":"generated:3"');
+  });
+
+  it('adapts the primary toolset to a Markdown platform without stickers', async () => {
+    const db = createDatabase(':memory:', logger);
+    runMigrations(db, logger);
+    const stores = createChatStores(db, 'C1');
+    stores.events.persistEvent({
+      receivedAtMs: 1_000,
+      timestampSec: 1,
+      utcOffsetMin: 0,
+      payload: { type: 'message', messageId: '100.1', content: [], plainText: 'hi', attachments: [] },
+    });
+    const setMessageReaction = vi.fn(async (_chatId: string, _messageId: string, emoji?: string) =>
+      (emoji === ':eyes:' ? { skippedReason: 'one reaction per burst' } : undefined));
+    const readThread = vi.fn(async () => [{ messageId: '100.1', dateSec: 1, senderId: 'U1', senderName: 'Alice', text: 'hi' }]);
+    const tasks: ScheduledTask[] = [];
+    const part = createPrimaryToolPartition({
+      chatId: 'C1',
+      platform: {
+        ...makeStubPlatform(),
+        sendSticker: undefined,
+        channelName: 'slack',
+        textFormat: 'markdown',
+        setMessageReaction,
+        readThread,
+        listEmoji: async () => ({ names: ['partyparrot'], aliases: {}, totalCount: 1, truncated: false }),
+      },
+      eventStore: stores.events,
+      toolOutputStore: stores.toolOutputs,
+      memories: stores.memories,
+      stickerPacks: makeStubStickerPacks(),
+      schedules: {
+        create: input => {
+          const task = { id: tasks.length + 1, chatId: 'C1', name: input.name ?? null, instruction: input.instruction, recurrence: input.recurrence, lastFiredLocalDate: null, createdAtMs: 0 };
+          tasks.push(task);
+          return task;
+        },
+        list: () => tasks,
+        cancel: id => tasks.some(task => task.id === id),
+      },
+      runtime: { shell: ['/bin/bash', '-c'], writeFile: ['tee'], readFile: ['cat'], writeFileSizeLimit: 1_000_000, readFileSizeLimit: 1_000_000 },
+      toolsConfig: { banSpammer: false },
+      maxToolTextBytes: 9_000,
+      blockedUserIds: new Set<string>(),
+      lookupCustomEmoji: () => null,
+      lookupMediaBlob: stores.lookupMediaBlob,
+      logger,
+    });
+
+    const names = [...part.direct, ...part.nested].map(tool => tool.name);
+    expect(names).toEqual(expect.arrayContaining(['read_thread', 'list_emoji', 'create_schedule', 'list_schedules', 'cancel_schedule']));
+    expect(names.filter(name => /sticker|forward|canvas/.test(name))).toEqual([]);
+    expect(JSON.stringify(toToolSchema(part.direct.find(tool => tool.name === 'send_message')!))).not.toMatch(/sticker|HTML/i);
+
+    const exec = createToolExecutor({ tools: [...part.direct, ...part.nested], toolOutputStore: stores.toolOutputs, maxToolTextBytes: 9_000, logger });
+    const run = async (name: string, args: Record<string, unknown>) => {
+      const result = await exec.execute({ callId: name, name, args });
+      return { ...result, body: JSON.parse((result.content[0] as { text: string }).text) as Record<string, unknown> };
+    };
+
+    // A skipped reaction must not end the turn, or the model would never answer in words.
+    expect(await run('react', { message_id: '100.1', emoji: ':eyes:' })).toMatchObject({ turnControl: 'continue', body: { ok: false, skipped: true } });
+    expect(await run('react', { message_id: '100.1', emoji: ':tada:' })).toMatchObject({ turnControl: 'yield', body: { ok: true } });
+    expect((await run('read_thread', { message_id: '100.1' })).body).toMatchObject({ messages: [{ message_id: '100.1', sender_id: 'U1', text: 'hi' }] });
+
+    expect((await run('create_schedule', { instruction: 'standup', type: 'weekly', time: '09:30' })).body).toMatchObject({ ok: false, error: expect.stringContaining('weekdays') });
+    expect((await run('create_schedule', { instruction: 'standup', type: 'once', once_at: '2020-01-01T00:00:00+08:00' })).body).toMatchObject({ ok: false, error: expect.stringContaining('future') });
+    expect((await run('create_schedule', { instruction: 'standup', type: 'cn_workday', time: '09:30' })).body).toMatchObject({ ok: true, schedule_id: 1 });
+    expect(tasks.map(task => task.recurrence)).toEqual([{ type: 'cn_workday', time: '09:30', timezone: 'Asia/Shanghai' }]);
+    expect((await run('cancel_schedule', { schedule_id: 9 })).body).toMatchObject({ ok: false });
   });
 
   it('exposes direct forward_messages tool with validation, blocked-user guard, hide_sender, and still_working control', async () => {

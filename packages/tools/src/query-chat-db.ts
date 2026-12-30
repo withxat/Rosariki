@@ -15,7 +15,7 @@ const QUERY_CHAT_DB_DESCRIPTION = [
   '1. `messages` (blocked users excluded):',
   '   `event_id` (INTEGER, timeline order), `message_id` (TEXT), `timestamp` (INTEGER sec), `sent_at` (TEXT local `YYYY-MM-DD HH:MM:SS`), `utc_offset_min` (INTEGER), `sender_id` (TEXT), `is_self_sent` (0/1), `sender_name` (TEXT), `sender_contact_name` / `sender_username` / `sender_tag` (TEXT|NULL), `text` (TEXT, latest edited), `is_edited` (0/1), `is_deleted` (0/1, text kept), `reply_to_message_id` (TEXT|NULL), `attachment_count` (INTEGER), `attachments_json` (JSON array; 0-based index `i` maps to `file_id = message_id || ":" || i`).',
   '',
-  '2. `events` (raw immutable timeline: `message`, `edit`, `delete`, `reaction`, `service`, `chat_profile`, `message_enrich`, `tool_call`, `task_completed`, `agent_message`, `sticker_pack_updated`):',
+  '2. `events` (raw immutable timeline: `message`, `edit`, `delete`, `reaction`, `service`, `chat_profile`, `message_enrich`, `tool_call`, `task_completed`, `agent_message`, `schedule_triggered`, `sticker_pack_updated`):',
   '   `id` (INTEGER), `type` (TEXT), `received_at` (INTEGER ms), `timestamp` (INTEGER sec), `sent_at` (TEXT), `utc_offset_min` (INTEGER), `message_id` / `sender_id` (TEXT|NULL), `is_self_sent` (0/1), `payload` (JSON; use `json_extract` / `json_each`).',
   '',
   '3. Full-text search (prefer over `LIKE`):',

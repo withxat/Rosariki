@@ -438,6 +438,13 @@ const renderTimelineItem = (
       el('final-summary', null, item.finalSummary),
     ], { block: true }));
 
+  case 'schedule_triggered':
+    return renderXmlParts(el('schedule-triggered', {
+      'schedule-id': item.scheduleId,
+      name: nonEmpty(item.name),
+      t: formatTimestamp(item.timestampSec, item.utcOffsetMin),
+    }, item.instruction, { block: true }));
+
   case 'agent_message':
     return renderXmlParts(el('agent-message', {
       from: item.fromAgentPath,

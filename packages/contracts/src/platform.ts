@@ -271,6 +271,34 @@ export interface ForwardSourceSnapshot {
   readonly linkPreviews?: ChatLinkPreview[];
 }
 
+export interface ThreadReply {
+  readonly messageId: string;
+  readonly dateSec: number;
+  readonly senderId?: string;
+  readonly senderName?: string;
+  readonly text: string;
+}
+
+export interface ListEmojiOptions {
+  readonly query?: string;
+  readonly limit?: number;
+}
+
+export interface ListEmojiResult {
+  /** Workspace custom emoji names without colons. */
+  readonly names: readonly string[];
+  readonly aliases: Readonly<Record<string, string>>;
+  readonly totalCount: number;
+  readonly truncated: boolean;
+}
+
+export type CanvasSectionType = 'any_header' | 'h1' | 'h2' | 'h3';
+
+export interface ReadCanvasOptions {
+  readonly containsText?: string;
+  readonly sectionTypes?: readonly CanvasSectionType[];
+}
+
 export interface ChatPlatformHandlers {
   onEvent: (chatId: string, eventId: number, event: ChatEvent) => void;
   onTyping: (chatId: string, userId: string, isBot?: boolean) => void;
@@ -280,6 +308,8 @@ export interface ChatPlatform {
   readonly channelName: string;
   readonly botUserId: string;
   readonly botUsername?: string;
+  /** Markup accepted by `sendMessage` / `editOwnMessage`; defaults to `html`. */
+  readonly textFormat?: 'html' | 'markdown';
   start: (handlers: ChatPlatformHandlers) => Promise<void>;
   stop: () => Promise<void>;
   sendMessage: (
@@ -288,13 +318,19 @@ export interface ChatPlatform {
     replyToMessageId?: string,
     attachments?: SendMessageAttachment[],
   ) => Promise<{ messageId: string; date: number }>;
-  sendSticker: (
+  /** Omitted on platforms without stickers, which also hides every sticker tool. */
+  sendSticker?: (
     chatId: string,
     sticker: SendStickerTarget,
     replyToMessageId?: string,
     caption?: string,
   ) => Promise<{ messageId: string; date: number }>;
-  setMessageReaction: (chatId: string, messageId: string, emoji: string | undefined) => Promise<void>;
+  /** Resolves to `{ skippedReason }` when the platform deliberately declined the reaction. */
+  setMessageReaction: (
+    chatId: string,
+    messageId: string,
+    emoji: string | undefined,
+  ) => Promise<{ readonly skippedReason: string } | void>;
   sendTypingAction: (chatId: string) => Promise<void>;
   setTypingPolling: (chatId: string, active: boolean) => void;
   downloadMessageMedia: (
@@ -324,6 +360,9 @@ export interface ChatPlatform {
     messageIds: readonly string[],
     options?: ForwardMessagesOptions,
   ) => Promise<ForwardMessagesResult>;
+  readThread?: (chatId: string, messageId: string, limit?: number) => Promise<readonly ThreadReply[]>;
+  listEmoji?: (options?: ListEmojiOptions) => Promise<ListEmojiResult>;
+  readCanvas?: (canvasId: string, options?: ReadCanvasOptions) => Promise<unknown>;
 }
 
 export interface PlatformStore {
@@ -331,6 +370,8 @@ export interface PlatformStore {
   persistEvent: (event: ChatEvent) => { id: number; deduplicatedEcho: boolean };
   loadKnownChatIds: () => string[];
   loadTopMessageId: (chatId: string) => number | undefined;
+  /** Parent recorded on the original message event (the thread root on threaded platforms). */
+  loadReplyToMessageId: (chatId: string, messageId: string) => string | undefined;
   loadLatestEventContent: (chatId: string, messageId: string) => { content: RichTextNode[]; attachments: ChatAttachment[] } | undefined;
   loadForwardSource: (chatId: string, messageId: string) => ForwardSourceSnapshot | undefined;
   loadMessageLinkPreviews: (chatId: string, messageId: string) => ChatLinkPreview[] | undefined;

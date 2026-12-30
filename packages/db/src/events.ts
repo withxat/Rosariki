@@ -131,6 +131,7 @@ const extractIndexedFields = (
   case 'task_completed':
   case 'tool_call':
   case 'agent_message':
+  case 'schedule_triggered':
   case 'sticker_pack_updated':
     return { messageId: null, senderId: null, isSelfSent: false };
   }
@@ -163,6 +164,12 @@ export const loadTopMessageId = (db: DB, chatId: string): number | undefined => 
     .get();
   return row?.top ?? undefined;
 };
+
+export const loadReplyToMessageId = (
+  db: DB,
+  chatId: string,
+  messageId: string,
+): string | undefined => loadOriginalMessageRow(db, chatId, messageId)?.payload.replyToMessageId;
 
 export const loadLatestEventContent = (
   db: DB,

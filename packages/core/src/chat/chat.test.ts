@@ -818,6 +818,12 @@ describe('L6 chat wakeup, commands, breakpoints, probe, and controller', () => {
     const detLocalPath = checkSendGuardDeterministic({ text: '我存在 /root/workspace/out.png 里了' });
     expect(detLocalPath?.allow).toBe(false);
 
+    // Markdown platforms: Markdown syntax and quoted tags pass; leaks and sandbox paths do not.
+    expect(checkSendGuardDeterministic({ text: '建议 **买总成屏**，标签写作 `<thinking>`' }, 'markdown')).toBeNull();
+    expect(checkSendGuardDeterministic({ text: '```\n<thinking>\n```' }, 'markdown')).toBeNull();
+    expect(checkSendGuardDeterministic({ text: '我存在 /root/workspace/out.png 里了' }, 'markdown')?.allow).toBe(false);
+    expect(checkSendGuardDeterministic({ text: '<schedule-triggered schedule-id="1">提醒</schedule-triggered>' }, 'markdown')?.allow).toBe(false);
+
     const makeGuardAnswers = (overrides: Partial<Record<string, number>> = {}): Map<string, DecisionAnswer> => {
       const defaults: Record<string, number> = {
         prohibited_or_unsafe_content: 0.01,

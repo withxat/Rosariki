@@ -57,6 +57,18 @@ describe('prompts catalog spam moderation injection', () => {
     expect(probe).not.toContain('decide(should_act');
   });
 
+  it('describes only Slack capabilities on Slack', async () => {
+    const slack = { ...base, platform: 'slack', chatId: 'C1' };
+    const primary = await renderPrimarySystemPrompt({ ...slack, hasSubagents: false, customEmojiNames: ['partyparrot'] });
+    const probe = await renderProbeSystemPrompt({ ...slack, probeModel: 'probe-test' });
+    expect(primary).toContain(':partyparrot:');
+    expect(primary).toContain('read_thread');
+    for (const prompt of [primary, probe]) {
+      expect(prompt).toContain('Slack channel');
+      expect(prompt).not.toMatch(/telegram|sticker|forward_messages|t\.me/i);
+    }
+  });
+
   it('renders cold and live primary compaction instructions distinctly via template', async () => {
     const compSys = await renderPrimaryCompactionSystemPrompt({
       model: 'gpt-test',
