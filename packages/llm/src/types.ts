@@ -59,6 +59,23 @@ export interface OpenAiResponsesEndpoint extends BaseLlmEndpoint {
   enablePromptCacheKey?: boolean;
 }
 
+/**
+ * ChatGPT-subscription Responses endpoint of the Codex backend, authenticated by
+ * the Codex CLI login (`codex login`). Always replays full history (`store: false`).
+ */
+export interface OpenAiCodexResponsesEndpoint {
+  apiFormat: 'openai-codex-responses';
+  model: string;
+  /** Defaults to `https://chatgpt.com/backend-api/codex`. */
+  apiBaseUrl?: string;
+  /** Codex CLI auth file; defaults to `$CODEX_HOME/auth.json`, then `~/.codex/auth.json`. */
+  authPath?: string;
+  images?: ModelImagesConfig;
+  timeoutSec?: number;
+  reasoning?: OpenAiResponsesReasoningConfig;
+  enablePromptCacheKey?: boolean;
+}
+
 export type GeminiThinkingLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 
 export interface GeminiThinkingConfig {
@@ -110,6 +127,7 @@ export type LlmEndpoint =
   | AnthropicMessagesEndpoint
   | GeminiGenerateContentEndpoint
   | OpenAiResponsesEndpoint
+  | OpenAiCodexResponsesEndpoint
   | OpenAiChatEndpoint;
 
 export type DecisionEndpoint =

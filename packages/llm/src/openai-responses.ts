@@ -19,6 +19,7 @@ import type {
   ResponseOutputItem,
 } from 'openai/resources/responses/responses';
 
+import { createCodexFetch, DEFAULT_CODEX_BASE_URL } from './codex-fetch';
 import {
   classifyLlmError,
   createDumpingFetch,
@@ -36,9 +37,12 @@ import type {
   LlmConversation,
   LlmStepParams,
   LlmStepResult,
+  OpenAiCodexResponsesEndpoint,
   OpenAiResponsesEndpoint,
   ToolResult,
 } from './types';
+
+type ResponsesEndpoint = OpenAiResponsesEndpoint | OpenAiCodexResponsesEndpoint;
 
 interface ResponsesState {
   previousResponseId: string | null;
@@ -148,7 +152,7 @@ const mapTools = (tools?: readonly ToolSchema[]): Array<FunctionTool | CustomToo
   });
 };
 
-const mapReasoning = (endpoint: OpenAiResponsesEndpoint): ResponseCreateParamsNonStreaming['reasoning'] => {
+const mapReasoning = (endpoint: ResponsesEndpoint): ResponseCreateParamsNonStreaming['reasoning'] => {
   if (!endpoint.reasoning) return undefined;
   const out: NonNullable<ResponseCreateParamsNonStreaming['reasoning']> = {};
   if (endpoint.reasoning.effort !== undefined)
@@ -244,17 +248,27 @@ const extractResponse = (response: OpenAiResponse): { text: string; reasoning: s
   };
 };
 
-const buildClient = (endpoint: OpenAiResponsesEndpoint, dumpCtx: DumpContext): OpenAI =>
-  new OpenAI({
-    apiKey: endpoint.apiKey,
-    baseURL: normalizeOpenAiBaseUrl(endpoint.apiBaseUrl),
+const buildClient = (endpoint: ResponsesEndpoint, dumpCtx: DumpContext): OpenAI => {
+  const dumpingFetch = createDumpingFetch(dumpCtx);
+  return new OpenAI({
+    ...(endpoint.apiFormat === 'openai-codex-responses'
+      ? {
+          apiKey: 'codex-cli-login',
+          baseURL: endpoint.apiBaseUrl ?? DEFAULT_CODEX_BASE_URL,
+          fetch: createCodexFetch(dumpingFetch, endpoint.authPath),
+        }
+      : {
+          apiKey: endpoint.apiKey,
+          baseURL: normalizeOpenAiBaseUrl(endpoint.apiBaseUrl),
+          fetch: dumpingFetch,
+        }),
     maxRetries: 0,
     timeout: (endpoint.timeoutSec ?? DEFAULT_TIMEOUT_SEC) * 1000,
-    fetch: createDumpingFetch(dumpCtx),
   });
+};
 
 const buildRequest = (params: {
-  endpoint: OpenAiResponsesEndpoint;
+  endpoint: ResponsesEndpoint;
   system: string;
   input: ResponseInputItem[];
   store: boolean;
@@ -283,7 +297,7 @@ const buildRequest = (params: {
 };
 
 export const callOpenAiResponses = async (
-  endpoint: OpenAiResponsesEndpoint,
+  endpoint: ResponsesEndpoint,
   params: LlmCallParams,
 ): Promise<LlmCallResult> => {
   const dumpCtx: DumpContext = { dumpId: params.dumpId };
@@ -319,10 +333,10 @@ export const callOpenAiResponses = async (
 };
 
 export const createOpenAiResponsesConversation = (
-  endpoint: OpenAiResponsesEndpoint,
+  endpoint: ResponsesEndpoint,
   params: CreateLlmConversationParams,
 ): LlmConversation => {
-  const useStateful = endpoint.stateful !== false;
+  const useStateful = endpoint.apiFormat === 'responses' && endpoint.stateful !== false;
   const dumpCtx: DumpContext = {};
   const client = buildClient(endpoint, dumpCtx);
   const log = params.logger.withContext('llm:responses');

@@ -25,6 +25,7 @@ export type {
   ModelEndpoint,
   ObserverEndpoint,
   OpenAiChatEndpoint,
+  OpenAiCodexResponsesEndpoint,
   OpenAiDecisionsEndpoint,
   OpenAiImagesEndpoint,
   OpenAiResponsesEndpoint,

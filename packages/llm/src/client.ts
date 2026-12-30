@@ -27,6 +27,8 @@ export const getLlmBackendKind = (endpoint: LlmEndpoint): `llm:${string}` => {
   switch (endpoint.apiFormat) {
   case 'responses':
     return 'llm:responses';
+  case 'openai-codex-responses':
+    return 'llm:openai-codex-responses';
   case 'anthropic-messages':
     return 'llm:anthropic-messages';
   case 'gemini-generate-content':
@@ -46,6 +48,7 @@ export const callLlm = async (params: LlmCallParams): Promise<LlmCallResult> => 
   case 'gemini-generate-content':
     return await callGemini(params.endpoint, prepared);
   case 'responses':
+  case 'openai-codex-responses':
     return await callOpenAiResponses(params.endpoint, prepared);
   case 'openai-chat':
     return await callOpenAiChat(params.endpoint, prepared);
@@ -61,6 +64,7 @@ export const createLlmConversation = (params: CreateLlmConversationParams): LlmC
     case 'gemini-generate-content':
       return createGeminiConversation(params.endpoint, params);
     case 'responses':
+    case 'openai-codex-responses':
       return createOpenAiResponsesConversation(params.endpoint, params);
     case 'openai-chat':
       return createOpenAiChatConversation(params.endpoint, params);
