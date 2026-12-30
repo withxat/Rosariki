@@ -1,0 +1,9 @@
+#!/bin/bash
+# Runs a command in the sandbox container. Each argument is quoted because ssh joins them into one shell string.
+sandbox() { ssh -F /etc/rosariki/ssh/config sandbox -- "$1"; }
+
+# Closing the connection leaves the remote command running, so an aborted call has to stop its session.
+pid_file=/tmp/run-$(cat /proc/sys/kernel/random/uuid)
+trap 'sandbox "pkill -KILL -s \$(cat $pid_file); rm -f $pid_file" </dev/null >/dev/null 2>&1; exit 143' TERM
+
+sandbox "echo \$\$ > $pid_file; $(printf '%q ' "$@"); status=\$?; rm -f $pid_file; exit \$status"

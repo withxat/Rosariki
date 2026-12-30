@@ -1,0 +1,7 @@
+.git
+.amp
+.env
+config.yaml
+data
+**/dist
+**/node_modules

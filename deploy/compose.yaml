@@ -1,0 +1,64 @@
+# Deploy: build the image elsewhere (small hosts lack the memory and disk), then load it on the host.
+#   docker buildx build --platform linux/amd64 -f deploy/Dockerfile -t rosariki:<tag> .
+# Copy this directory plus config.yaml and .env to the host, set TAG in .env, run ./setup.sh once, then `docker compose up -d`.
+# In config.yaml, `runtime` commands must start with `in-sandbox`; without it they run in the bot container.
+#
+# The bot and the sandbox its shell tools run in. Only the bot holds credentials;
+# it reaches the sandbox over SSH, so it needs no access to the Docker socket.
+name: rosariki
+services:
+  bot:
+    container_name: rosariki
+    image: rosariki:${TAG:?}
+    environment:
+      TZ: Asia/Shanghai
+      NODE_OPTIONS: --max-old-space-size=256
+    env_file: .env
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./data:/app/data
+      - ./ssh/client:/etc/rosariki/ssh:ro
+    networks: [bot, sandbox]
+    depends_on: [sandbox]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    mem_limit: 450m
+    memswap_limit: 700m
+    cpus: 1
+    pids_limit: 256
+    # Under memory pressure, lose the bot before the model gateway on the same host.
+    oom_score_adj: 500
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging: &logging
+      driver: json-file
+      options: {max-size: 5m, max-file: '2'}
+  sandbox:
+    container_name: rosariki-sandbox
+    build: ./sandbox
+    image: rosariki-sandbox
+    hostname: rosariki-sandbox
+    init: true
+    environment:
+      TZ: Asia/Shanghai
+    volumes:
+      # A size-capped filesystem, so nothing run here can fill the host disk.
+      - ./home:/root
+      - ./ssh/server:/run/keys:ro
+    networks: [sandbox]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=32m", "/run/sshd:size=1m,mode=755"]
+    mem_limit: 256m
+    memswap_limit: 384m
+    cpus: 0.5
+    pids_limit: 128
+    oom_score_adj: 800
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, SYS_CHROOT, CHOWN, DAC_OVERRIDE, FOWNER, KILL]
+    security_opt: [no-new-privileges:true]
+    logging: *logging
+networks:
+  bot:
+  sandbox:
