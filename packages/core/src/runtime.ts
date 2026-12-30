@@ -39,6 +39,7 @@ import { createImageGenControl } from './chat/image-gen';
 import { loadConfig } from './config/config';
 import type { AppConfig, TelegramConfig } from './config/config';
 import { createScopedFieldLogger, formatChatLabel, useLogger } from './config/logger';
+import { createEmojiCatalog } from './emoji-catalog';
 import type { ChatEnv, DriverScope, RuntimeServices } from './env';
 import { createAvatarEnricher } from './inbound/avatar-stage';
 import {
@@ -208,11 +209,21 @@ export const createChatRuntime = (config: AppConfig, logger: Logger): ChatRuntim
     logger,
   });
 
+  const emojiVisionModel = [...config.chats.values()].find(chat => chat.imageToText)?.imageToText?.model;
+  const emojiCatalog = platform.listEmoji && createEmojiCatalog({
+    listEmoji: platform.listEmoji,
+    ...(emojiVisionModel ? { vision: createVisionCaller(emojiVisionModel) } : {}),
+    lookupDescription: hash => loadMediaDescription(db, hash),
+    persistDescription: record => persistMediaDescription(db, record),
+    logger,
+  });
+
   const services: RuntimeServices = {
     platform,
     runtime: config.runtime,
     memoryLimits: config.memory,
     stickerPacks,
+    ...(emojiCatalog ? { searchEmoji: emojiCatalog.search } : {}),
     createDriver,
     ...(linkPreviewer ? { downloadPreviewImage: linkPreviewer.downloadPreviewImage } : {}),
     logger,
@@ -288,6 +299,8 @@ export const createChatRuntime = (config: AppConfig, logger: Logger): ChatRuntim
     await Promise.all([...controllers.values()].map(controller => controller.rehydrateOnStart()));
     if (stopped) return;
     schedules.start();
+    // Hundreds of emoji can take minutes on the first start; search works by name meanwhile.
+    void emojiCatalog?.describeNew();
 
     log.withFields({ chats: controllers.size }).log('Cahciua runtime started');
   };
@@ -307,6 +320,7 @@ export const createChatRuntime = (config: AppConfig, logger: Logger): ChatRuntim
       }
     };
 
+    await runStep('emojiCatalog.stop', () => emojiCatalog?.stop());
     await runStep('schedules.stop', () => schedules.stop());
     await runStep('stickerPacks.stop', () => stickerPacks.stop());
     await runStep('platform.stop', () => platform.stop());

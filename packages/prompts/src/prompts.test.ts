@@ -59,9 +59,9 @@ describe('prompts catalog spam moderation injection', () => {
 
   it('describes only Slack capabilities on Slack', async () => {
     const slack = { ...base, platform: 'slack', chatId: 'C1' };
-    const primary = await renderPrimarySystemPrompt({ ...slack, hasSubagents: false, customEmojiNames: ['partyparrot'] });
+    const primary = await renderPrimarySystemPrompt({ ...slack, hasSubagents: false });
     const probe = await renderProbeSystemPrompt({ ...slack, probeModel: 'probe-test' });
-    expect(primary).toContain(':partyparrot:');
+    expect(primary).toContain('list_emoji');
     expect(primary).toContain('read_thread');
     for (const prompt of [primary, probe]) {
       expect(prompt).toContain('Slack channel');

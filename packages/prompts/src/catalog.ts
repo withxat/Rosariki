@@ -33,8 +33,6 @@ export interface PrimarySystemPromptParams {
   readonly systemFiles: readonly SystemPromptFile[];
   readonly hasSubagents: boolean;
   readonly hasModeration?: boolean;
-  /** Workspace custom emoji names listed inline on platforms that address emoji by name. */
-  readonly customEmojiNames?: readonly string[];
 }
 
 export type PrimaryTurnTrigger =
@@ -202,6 +200,7 @@ const subagentSystemTemplate = compileTemplate('subagent-system.vto.md');
 const compactionSystemTemplate = compileTemplate('compaction-system.vto.md');
 const compactionLateBindingTemplate = compileTemplate('compaction-late-binding.vto.md');
 const imageToTextSystemTemplate = compileTemplate('image-to-text-system.vto.md');
+const emojiDescriptionTemplate = compileTemplate('emoji-description.vto.md');
 const stickerPackSummaryTemplate = compileTemplate('sticker-pack-summary.vto.md');
 const spamModerationTemplate = compileTemplate('spam-moderation.vto.md');
 const probeDecisionsTemplate = compileTemplate('probe-decisions.vto.xml');
@@ -259,7 +258,6 @@ const renderChatSystemPrompt = async (params: {
   readonly systemFiles: readonly SystemPromptFile[];
   readonly hasSubagents: boolean;
   readonly hasModeration?: boolean;
-  readonly customEmojiNames?: readonly string[];
 }): Promise<string> => {
   const moderationPrompt = params.hasModeration
     ? await renderSpamModerationPrompt({
@@ -284,7 +282,6 @@ const renderChatSystemPrompt = async (params: {
     ...templateData,
     systemFiles,
     hasSubagents: params.hasSubagents,
-    customEmojiNames: params.customEmojiNames ?? [],
     moderationPrompt,
   });
 };
@@ -437,6 +434,9 @@ export const renderImageToTextSystemPrompt = (params: ImageToTextSystemPromptPar
     detail: params.detail,
     meta: params.meta,
   });
+
+export const renderEmojiDescriptionPrompt = (params: { readonly name: string; readonly animated: boolean }): Promise<string> =>
+  emojiDescriptionTemplate({ name: params.name, animated: params.animated });
 
 export const renderStickerPackSummarySystemPrompt = (
   params: StickerPackSummarySystemPromptParams,

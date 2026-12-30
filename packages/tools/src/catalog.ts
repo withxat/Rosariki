@@ -24,6 +24,7 @@ import type {
   OutgoingSendDraft,
   PreviewImageDownloader,
   RuntimeConfig,
+  EmojiSearch,
   ScheduleControl,
   SendMessageAttachment,
   SendMessageGuard,
@@ -91,6 +92,7 @@ export interface PrimaryToolsDeps extends SharedToolsDeps {
   readonly stickerPacks: StickerPackControl;
   readonly collab?: AgentCollabControl;
   readonly schedules?: ScheduleControl;
+  readonly searchEmoji?: EmojiSearch;
   readonly sendGuard?: SendMessageGuard;
 }
 
@@ -174,7 +176,7 @@ const SendMessageSchema = v.object({
 const MarkdownSendMessageSchema = v.object({
   ...sendMessageEntries,
   text: v.optional(v.pipe(v.string(), v.description('Markdown-formatted message text, or the comment posted with the attachments.'))),
-  reply_to: v.optional(v.pipe(v.string(), v.description('Message ID whose thread the reply goes into; omit to post at the top level of the channel.'))),
+  reply_to: v.optional(v.pipe(v.string(), v.description('ID of the message you are responding to; the reply goes into its thread. Omit only for a new top-level message that answers nobody.'))),
 });
 
 const createSendMessageTool = (deps: PrimaryToolsDeps): ToolDefinition => {
@@ -395,7 +397,7 @@ const createSendMessageTool = (deps: PrimaryToolsDeps): ToolDefinition => {
 const createReactSchema = (platform: ChatPlatform) => v.object({
   message_id: v.pipe(v.string(), v.minLength(1), v.description('Target message ID.')),
   emoji: v.optional(v.pipe(v.string(), v.description(platform.listEmoji
-    ? 'Emoji name to add, such as `:eyes:` or a workspace custom emoji; omit/empty to remove your reactions.'
+    ? 'Emoji name to add, such as `:eyes:` or a workspace custom emoji found with `list_emoji`; omit/empty to remove your reactions.'
     : 'Unicode emoji reaction to set, or omit/empty to remove reaction.'))),
   still_working: v.optional(v.pipe(v.boolean(), v.description('Set true if continuing foreground work after reacting; false/omitted ends the turn.'))),
 });
@@ -793,8 +795,8 @@ export const createPrimaryToolPartition = (deps: PrimaryToolsDeps): ToolPartitio
     nested.push(createDeleteOwnMessageTool(deps));
   if (deps.platform.readThread)
     nested.push(createReadThreadTool(deps));
-  if (deps.platform.listEmoji)
-    nested.push(createListEmojiTool(deps));
+  if (deps.searchEmoji)
+    nested.push(createListEmojiTool(deps.searchEmoji));
   if (deps.platform.readCanvas)
     nested.push(createReadCanvasTool(deps));
 

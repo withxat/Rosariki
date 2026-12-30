@@ -1599,12 +1599,13 @@ describe('L4 tools and codemode runtime', () => {
         textFormat: 'markdown',
         setMessageReaction,
         readThread,
-        listEmoji: async () => ({ names: ['partyparrot'], aliases: {}, totalCount: 1, truncated: false }),
+        listEmoji: async () => [],
       },
       eventStore: stores.events,
       toolOutputStore: stores.toolOutputs,
       memories: stores.memories,
       stickerPacks: makeStubStickerPacks(),
+      searchEmoji: async () => ({ matches: [{ name: '猫mao', description: 'a cat' }], matchCount: 1, totalCount: 9 }),
       schedules: {
         create: input => {
           const task = { id: tasks.length + 1, chatId: 'C1', name: input.name ?? null, instruction: input.instruction, recurrence: input.recurrence, lastFiredLocalDate: null, createdAtMs: 0 };
@@ -1638,6 +1639,8 @@ describe('L4 tools and codemode runtime', () => {
     expect(await run('react', { message_id: '100.1', emoji: ':eyes:' })).toMatchObject({ turnControl: 'continue', body: { ok: false, skipped: true } });
     expect(await run('react', { message_id: '100.1', emoji: ':tada:' })).toMatchObject({ turnControl: 'yield', body: { ok: true } });
     expect((await run('read_thread', { message_id: '100.1' })).body).toMatchObject({ messages: [{ message_id: '100.1', sender_id: 'U1', text: 'hi' }] });
+
+    expect((await run('list_emoji', { query: 'cat' })).body).toEqual({ match_count: 1, total_count: 9, emoji: [{ name: '猫mao', shows: 'a cat' }] });
 
     expect((await run('create_schedule', { instruction: 'standup', type: 'weekly', time: '09:30' })).body).toMatchObject({ ok: false, error: expect.stringContaining('weekdays') });
     expect((await run('create_schedule', { instruction: 'standup', type: 'once', once_at: '2020-01-01T00:00:00+08:00' })).body).toMatchObject({ ok: false, error: expect.stringContaining('future') });

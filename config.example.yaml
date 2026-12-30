@@ -171,6 +171,12 @@ chats:
         model: "primary"
         maxConcurrency: 3
 
+      # Optional review of each outgoing text message for AI-assistant tone, walls of text, and
+      # leaks before it is sent (disabled when omitted or null). Adds one model call per message.
+      # sendGuard:
+      #   model: "probe"
+      #   maxRejectionsPerTurn: 1
+
       # Maximum frames extracted and stitched into a horizontal strip for
       # animations (GIFs), animated/video stickers, and animated custom emojis.
       maxAnimationFrames: 5

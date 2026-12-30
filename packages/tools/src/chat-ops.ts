@@ -1,6 +1,7 @@
 import type { ToolDefinition } from '@cahciua/agent';
 import { formatFileRef } from '@cahciua/contracts';
 import type {
+  EmojiSearch,
   ChatMemberEntry,
   ChatPlatform,
   SendMessageGuard,
@@ -447,33 +448,40 @@ export const createReadThreadTool = (deps: ChatOpsDeps): ToolDefinition => ({
   },
 });
 
+const DEFAULT_EMOJI_MATCHES = 30;
+
 const ListEmojiSchema = v.object({
-  query: v.optional(v.pipe(v.string(), v.minLength(1), v.description('Name substring to search for.'))),
+  query: v.optional(v.pipe(
+    v.string(),
+    v.minLength(1),
+    v.description('Several keywords for the mood, subject, or text you want, mixing English and Chinese, such as `celebrate party happy 庆祝`. Matches any keyword; omit to browse all.'),
+  )),
   limit: v.optional(v.pipe(
     v.number(),
     v.integer(),
     v.minValue(1),
     v.maxValue(1000),
-    v.description('Maximum names to return (default 200, max 1000).'),
+    v.description(`Maximum emoji to return (default ${DEFAULT_EMOJI_MATCHES}).`),
   )),
 });
 
-export const createListEmojiTool = (deps: ChatOpsDeps): ToolDefinition => ({
+export const createListEmojiTool = (searchEmoji: EmojiSearch): ToolDefinition => ({
   name: 'list_emoji',
-  description: 'List or search workspace custom emoji names, usable in `react` and as `:name:` in message text.',
+  description: 'Search this workspace\'s custom emoji by name or by what the image shows, best match first. Names work in `react` and as `:name:` in message text.',
   schema: ListEmojiSchema,
   meta: { concurrency: 'parallel', recordEvent: true, truncateOutput: true },
   execute: async input => {
-    const listEmoji = deps.platform.listEmoji;
-    if (!listEmoji)
-      return { content: JSON.stringify({ error: 'Current platform does not support listing emoji.' }) };
-    const result = await listEmoji(input as v.InferOutput<typeof ListEmojiSchema>);
+    const { query, limit = DEFAULT_EMOJI_MATCHES } = input as v.InferOutput<typeof ListEmojiSchema>;
+    const { matches, matchCount, totalCount } = await searchEmoji({ limit, ...(query !== undefined ? { query } : {}) });
     return {
       content: JSON.stringify({
-        total_count: result.totalCount,
-        truncated: result.truncated,
-        names: result.names,
-        aliases: result.aliases,
+        match_count: matchCount,
+        total_count: totalCount,
+        emoji: matches.map(({ name, aliasFor, description }) => ({
+          name,
+          ...(aliasFor !== undefined ? { alias_for: aliasFor } : {}),
+          ...(description !== undefined ? { shows: description } : {}),
+        })),
       }),
     };
   },

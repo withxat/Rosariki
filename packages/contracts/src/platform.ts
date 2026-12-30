@@ -279,18 +279,27 @@ export interface ThreadReply {
   readonly text: string;
 }
 
-export interface ListEmojiOptions {
-  readonly query?: string;
-  readonly limit?: number;
+/** Workspace custom emoji; `name` has no colons. */
+export interface PlatformEmoji {
+  readonly name: string;
+  /** Public image URL; absent for aliases. */
+  readonly imageUrl?: string;
+  readonly aliasFor?: string;
 }
 
-export interface ListEmojiResult {
-  /** Workspace custom emoji names without colons. */
-  readonly names: readonly string[];
-  readonly aliases: Readonly<Record<string, string>>;
-  readonly totalCount: number;
-  readonly truncated: boolean;
+export interface EmojiMatch {
+  readonly name: string;
+  readonly aliasFor?: string;
+  /** What the image shows; absent until it has been looked at. */
+  readonly description?: string;
 }
+
+/** Finds custom emoji whose name or image matches any query term, best match first. */
+export type EmojiSearch = (options: { readonly query?: string; readonly limit: number }) => Promise<{
+  readonly matches: readonly EmojiMatch[];
+  readonly matchCount: number;
+  readonly totalCount: number;
+}>;
 
 export type CanvasSectionType = 'any_header' | 'h1' | 'h2' | 'h3';
 
@@ -361,7 +370,7 @@ export interface ChatPlatform {
     options?: ForwardMessagesOptions,
   ) => Promise<ForwardMessagesResult>;
   readThread?: (chatId: string, messageId: string, limit?: number) => Promise<readonly ThreadReply[]>;
-  listEmoji?: (options?: ListEmojiOptions) => Promise<ListEmojiResult>;
+  listEmoji?: () => Promise<readonly PlatformEmoji[]>;
   readCanvas?: (canvasId: string, options?: ReadCanvasOptions) => Promise<unknown>;
 }
 

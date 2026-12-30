@@ -9,6 +9,7 @@ import type {
   PreviewImageDownloader,
   RuntimeConfig,
   ScheduleControl,
+  EmojiSearch,
 } from '@cahciua/contracts';
 import type { ChatStores } from '@cahciua/db';
 import type { Logger } from '@guiiai/logg';
@@ -28,6 +29,7 @@ export interface RuntimeServices {
   readonly runtime: RuntimeConfig;
   readonly memoryLimits: MemoryLimits;
   readonly stickerPacks: StickerPackService;
+  readonly searchEmoji?: EmojiSearch;
   readonly createDriver: (ref: BackendRef, scope: DriverScope) => AgentDriver;
   readonly downloadPreviewImage?: PreviewImageDownloader;
   readonly logger: Logger;

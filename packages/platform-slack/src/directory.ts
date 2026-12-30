@@ -3,7 +3,6 @@ import type {
   ChatPlatform,
   ChatUser,
   ChatUserRole,
-  ListEmojiResult,
   UserProfileDetail,
 } from '@cahciua/contracts';
 import type { Logger } from '@guiiai/logg';
@@ -19,7 +18,6 @@ const EMOJI_CACHE_TTL_MS = 5 * 60_000;
 const USER_LOOKUP_CONCURRENCY = 8;
 const PAGE_SIZE = 200;
 const DEFAULT_MEMBER_LIMIT = 50;
-const DEFAULT_EMOJI_LIMIT = 200;
 
 const nonEmpty = (value: string | undefined): string | undefined =>
   value !== undefined && value.length > 0 ? value : undefined;
@@ -241,20 +239,11 @@ export const createSlackDirectory = (client: WebClient, logger: Logger): SlackDi
     return entries;
   };
 
-  const listEmoji: SlackDirectory['listEmoji'] = async (options = {}): Promise<ListEmojiResult> => {
-    const query = options.query?.toLowerCase();
-    const matched = Object.entries(await loadEmoji())
-      .filter(([name]) => query === undefined || name.toLowerCase().includes(query))
-      .sort(([a], [b]) => a.localeCompare(b));
-    const page = matched.slice(0, options.limit ?? DEFAULT_EMOJI_LIMIT);
-    return {
-      names: page.map(([name]) => name),
-      aliases: Object.fromEntries(page.flatMap(([name, value]) =>
-        value.startsWith('alias:') ? [[name, value.slice('alias:'.length)]] : [])),
-      totalCount: matched.length,
-      truncated: page.length < matched.length,
-    };
-  };
+  const listEmoji: SlackDirectory['listEmoji'] = async () =>
+    Object.entries(await loadEmoji()).map(([name, value]) => ({
+      name,
+      ...(value.startsWith('alias:') ? { aliasFor: value.slice('alias:'.length) } : { imageUrl: value }),
+    }));
 
   return {
     loadChatUser,
