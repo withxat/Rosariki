@@ -50,6 +50,18 @@ describe('markdownToMrkdwn', () => {
     expect(visible('||secret||')).toBe('_secret_');
   });
 
+  it('keeps emoji names intact next to CJK text', () => {
+    expect(visible('吃饭啦 :猫mao: 走')).toBe('吃饭啦 :猫mao: 走');
+    expect(visible(':雀食queshi: abc中文 `:猫mao:`')).toBe(':雀食queshi: abc 中文 `:猫mao:`');
+  });
+
+  it('ends bare URLs at CJK punctuation', () => {
+    const linked = '<https://e.com/a|https://e.com/a>';
+    expect(visible('源码：https://e.com/a。能聊天')).toBe(`源码：${linked}。能聊天`);
+    expect(visible('看（https://e.com/a），还有 https://e.com/a')).toBe(`看（${linked}），还有 ${linked}`);
+    expect(visible('[文档](https://e.com/a)。`https://e.com/a。`')).toBe('<https://e.com/a|文档>。`https://e.com/a。`');
+  });
+
   it('passes Slack control tokens through unescaped, in order', () => {
     expect(visible('<@U1> see <#C1|general>, <!here> :eyes:')).toBe('<@U1> see <#C1|general>, <!here> :eyes:');
   });
